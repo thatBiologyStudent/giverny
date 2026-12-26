@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Document</title>
+<style>
+  :root { --bg: #dfe9e5; --bar: #f6faf8; --fg: #14231f; --muted: #566e68; --line: #d3e1dc; --accent: #0f7a6c; }
+  :root.dark { --bg: #0c1314; --bar: #1a2626; --fg: #e8f1ee; --muted: #a3b8b3; --line: #2a3b3a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  #bar .info { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar button { font: inherit; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; }
+  #bar button.on { background: var(--fg); color: var(--bar); border-color: var(--fg); }
+  #bar .seg { display: inline-flex; }
+  #bar .seg button:first-child { border-radius: 6px 0 0 6px; }
+  #bar .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+  body.shot #bar { display: none; }
+  #doc { padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  body.shot #doc { padding: 0; gap: 0; align-items: flex-start; }
+  .page { scroll-margin-top: 44px; background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+  body.shot .page { box-shadow: none; }
+  body.pair #doc { flex-direction: row; width: max-content; gap: 12px; background: #8a8a8a; }
+  body.pair.wide #doc { flex-direction: column; }
+  .msg { color: var(--muted); padding: 40px 20px; text-align: center; max-width: 520px; }
+  .msg b { color: var(--fg); }
+  img.image { max-width: 100%; background: #fff; }
+  /* docx-preview */
+  .docx-wrapper { background: transparent !important; padding: 0 !important; gap: 14px; }
+  .docx-wrapper > section.docx { box-shadow: 0 1px 4px rgba(0,0,0,.18) !important; margin: 0 0 14px !important; }
+  body.shot .docx-wrapper > section.docx { box-shadow: none !important; margin: 0 !important; }
+  /* sheets */
+  .sheet-tabs { display: flex; gap: 4px; flex-wrap: wrap; align-self: stretch; }
+  .sheet-tabs button { font: inherit; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bar); color: var(--fg); cursor: pointer; }
+  .sheet-tabs button.on { border-color: var(--accent); color: var(--accent); }
+  .sheet { align-self: stretch; overflow: auto; padding: 0; }
+  .sheet table { border-collapse: collapse; font: 12px/1.35 Calibri, "Segoe UI", sans-serif; }
+  .sheet td { border: 1px solid #d4d4d4; padding: 2px 6px; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+  .sheet tr:first-child td { background: #f2f2f2; font-weight: 600; }
+  .sheet .cap { color: #777; padding: 6px; margin: 0; }
+  body.shot .sheet { overflow: visible; display: inline-block; align-self: flex-start; }
+  /* slides */
+  .slide { position: relative; overflow: hidden; font-family: Calibri, "Segoe UI", Arial, sans-serif; }
+  .slide .shape { position: absolute; display: flex; flex-direction: column; overflow: hidden; }
+  .slide .shape p { margin: 0; line-height: 1.15; }
+  .slide .shape p.bullet::before { content: "•"; position: absolute; margin-left: -0.9em; }
+  .slide .shape p.bullet { position: relative; }
+  .slide .shape img { width: 100%; height: 100%; object-fit: fill; }
+  .slide .shape.missing { background: repeating-linear-gradient(45deg, #eee, #eee 6px, #f8f8f8 6px, #f8f8f8 12px); }
+</style>
+</head>
+<body>
+<div id="bar"><span class="info" id="info">Loading…</span><span class="seg" id="modes" hidden><button data-m="quick" title="The app's own rendering, instant">Quick</button><button data-m="exact" id="exactBtn">Exact</button></span></div>
+<div id="doc"></div>
+<script type="module">
+import { extOf, extractText, figures, findInPdf, kindOf, quickOk, renderDocx, renderPdf, renderSheet, renderSlides } from "/doclib.js";
+
+const q = new URLSearchParams(location.search);
+const file = q.get("file") || "";
+const shot = q.has("shot");
+let want = Math.max(1, Number(q.get("page")) || 1);
+const pair = shot && Number(q.get("to")) > want ? want + 1 : 0; // the agent sees two PDF pages side by side
+let mode = q.get("mode") || "auto";
+if (q.get("theme") === "dark") document.documentElement.classList.add("dark");
+if (shot) document.body.classList.add("shot");
+const name = file.split(/[\\/]/).pop();
+const kind = kindOf(name);
+const $doc = document.getElementById("doc");
+const $info = document.getElementById("info");
+const office = ["word", "sheet", "slides"].includes(kind) && extOf(name) !== "csv";
+const enc = encodeURIComponent(file);
+const bytes = async (url) => {
+	const r = await fetch(url);
+	if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.statusText), { status: r.status });
+	return new Uint8Array(await r.arrayBuffer());
+};
+const msg = (html) => $doc.replaceChildren(Object.assign(document.createElement("div"), { className: "msg", innerHTML: html }));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+async function show() {
+	$doc.replaceChildren();
+	$info.textContent = `${name} · loading…`;
+	const info = await fetch(`/api/doc/info?file=${enc}`).then((r) => r.json());
+	if (!info.exists) throw new Error("The file is gone.");
+	let layout = "quick";
+	if (office) {
+		const modes = document.getElementById("modes");
+		modes.hidden = !info.converter || !quickOk(name);
+		document.getElementById("exactBtn").title = info.converter ? `Converted to PDF by ${info.converter}, exactly as Office lays it out` : "";
+		// Exact by default for the agent and for slides (the quick slide preview is rough); quick otherwise, as it is instant.
+		// Spreadsheets stay quick: their data reads better as a table than as Excel print pages.
+		if (mode === "auto") mode = info.converter && ((shot && kind !== "sheet") || kind === "slides" || !quickOk(name)) ? "exact" : "quick";
+		if (!info.converter) mode = "quick";
+		for (const b of modes.children) b.classList.toggle("on", b.dataset.m === mode);
+		layout = mode;
+	}
+	const width = shot ? (pair ? 764 : 1000) : Math.min(980, document.documentElement.clientWidth - 40);
+	const only = shot ? want : null;
+	let r;
+	let note = "";
+	if (kind === "image") {
+		const img = Object.assign(document.createElement("img"), { className: "image page", src: `/api/raw?file=${enc}` });
+		await new Promise((res, rej) => ((img.onload = res), (img.onerror = () => rej(new Error("Could not show this image.")))));
+		$doc.append(img);
+		r = { pages: 1, unit: "image", el: () => img, text: async () => "" };
+	} else if (kind === "pdf" || layout === "exact") {
+		let data;
+		if (layout === "exact") {
+			$info.textContent = `${name} · converting with ${info.converter}…`;
+			try {
+				data = await bytes(`/api/doc/pdf?file=${enc}`);
+			} catch (e) {
+				if (!quickOk(name)) throw e;
+				note = `Exact copy failed (${e.message}); showing the quick preview.`;
+				layout = "quick";
+			}
+		} else data = await bytes(`/api/raw?file=${enc}`);
+		if (data) {
+			if (pair) document.body.classList.add("pair");
+			r = await renderPdf($doc, data, { width, only: pair ? [want, pair] : only });
+			if (pair && r.el(want)?.offsetWidth > r.el(want)?.offsetHeight) document.body.classList.add("wide");
+		}
+	}
+	if (!r) {
+		if (!quickOk(name)) {
+			msg(`<b>${esc(name)}</b><br><br>This format needs Microsoft Office or LibreOffice to be shown. Install LibreOffice (free) and reopen it.`);
+			throw new Error("This format needs Microsoft Office or LibreOffice to be shown.");
+		}
+		const data = await bytes(`/api/raw?file=${enc}`);
+		if (kind === "word") r = await renderDocx($doc, data);
+		else if (kind === "sheet") r = await renderSheet($doc, data, { only });
+		else if (kind === "slides") r = await renderSlides($doc, data, { width, only });
+		else throw new Error("Not a document this viewer shows.");
+		if (kind === "slides" && !info.converter) note ||= "Approximate preview: charts, SmartArt and layout details are not drawn without Office or LibreOffice.";
+	}
+	const unit = layout === "exact" && kind === "slides" ? "slide" : r.unit;
+	$info.textContent = `${name} · ${r.pages} ${unit}${r.pages === 1 ? "" : "s"}${layout === "exact" ? ` · exact (${info.converter})` : office ? " · quick preview" : ""}${note ? ` · ${note}` : ""}`;
+	if (!shot && want > 1) r.el(Math.min(want, r.pages))?.scrollIntoView({ block: "start" });
+	if (shot) {
+		const n = Math.min(want, r.pages);
+		const el = r.el(n);
+		if (kind === "word") for (const s of $doc.querySelectorAll("section.docx")) s.style.display = s === el ? "" : "none";
+		await document.fonts?.ready;
+		await new Promise((res) => setTimeout(res, 150));
+		const both = pair && document.body.classList.contains("pair") && pair <= r.pages;
+		const b = (both ? $doc : el).getBoundingClientRect();
+		window.__docShot = { page: n, last: both ? pair : n, pages: r.pages, unit, layout, note, text: await r.text(n), rect: { x: b.left + scrollX, y: b.top + scrollY, width: Math.ceil(b.width), height: Math.ceil(Math.min(b.height, 6000)) } };
+	}
+}
+document.getElementById("modes").addEventListener("click", (e) => {
+	const m = e.target.dataset?.m;
+	if (!m || m === mode) return;
+	mode = m;
+	run();
+});
+// The agent's read_document: only the text, nothing drawn. Formats the app can't read go through the PDF copy.
+async function readText() {
+	const info = await fetch(`/api/doc/info?file=${enc}`).then((r) => r.json());
+	if (!info.exists) throw new Error("The file is gone.");
+	const viaPdf = office && info.converter && (kind === "word" || !quickOk(name));
+	window.__docShot = await extractText(await bytes(viaPdf ? `/api/doc/pdf?file=${enc}` : `/api/raw?file=${enc}`), viaPdf ? "copy.pdf" : name);
+}
+// edit_pdf: where some texts stand on the pages.
+async function findTexts() {
+	window.__docShot = { found: await findInPdf(await bytes(`/api/raw?file=${enc}`), JSON.parse(q.get("find"))) };
+}
+// find_figures and crop_figures. PowerPoint and Word files go through the PDF copy.
+async function takeFigures() {
+	window.__docShot = await figures(await bytes(kind === "pdf" ? `/api/raw?file=${enc}` : `/api/doc/pdf?file=${enc}`), JSON.parse(q.get("figures")));
+}
+const headless = shot || q.has("text") || q.has("find") || q.has("figures");
+// In the side panel the view follows the file, like a web page follows its dev server: when the file is
+// written again it is drawn again at the same place. The app also says when the agent looks at another page.
+const place = () => {
+	const els = [...$doc.querySelectorAll(".page")];
+	const top = document.getElementById("bar").offsetHeight;
+	const el = els.find((e) => e.getBoundingClientRect().bottom > top) || els[0];
+	return el ? { i: els.indexOf(el), part: (top - el.getBoundingClientRect().top) / (el.offsetHeight || 1) } : null;
+};
+async function follow() {
+	let seen = null;
+	let drawn = null;
+	for (;;) {
+		const info = await fetch(`/api/doc/info?file=${enc}`).then((r) => r.json()).catch(() => null);
+		const now = info?.exists ? `${info.mtime}|${info.size}` : null;
+		drawn ??= now;
+		// Drawn once the file has stopped changing for one round.
+		if (now && now !== drawn && now === seen) {
+			drawn = now;
+			const at = place();
+			want = 1;
+			$doc.style.minHeight = `${$doc.offsetHeight}px`;
+			await run();
+			const els = $doc.querySelectorAll(".page");
+			const el = at && els[Math.min(at.i, els.length - 1)];
+			if (el) scrollTo(0, el.getBoundingClientRect().top + scrollY + at.part * el.offsetHeight - document.getElementById("bar").offsetHeight);
+			$doc.style.minHeight = "";
+		}
+		seen = now;
+		await new Promise((r) => setTimeout(r, document.hidden ? 4000 : 1000));
+	}
+}
+if (!headless) {
+	follow();
+	addEventListener("message", (e) => {
+		if (e.origin === location.origin && Number(e.data?.docPage) > 0) $doc.querySelectorAll(".page")[e.data.docPage - 1]?.scrollIntoView({ block: "start", behavior: "smooth" });
+	});
+}
+function run() {
+	return (q.has("figures") ? takeFigures() : q.has("find") ? findTexts() : q.has("text") ? readText() : show()).catch((e) => {
+		if (headless) window.__docShot = { error: e.message };
+		if (!$doc.querySelector(".msg")) msg(esc(e.message));
+		$info.textContent = name;
+	});
+}
+run();
+</script>
+</body>
+</html>

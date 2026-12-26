@@ -1,0 +1,106 @@
+{
+  "name": "giverny",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A desktop app for Mistral Vibe, for code and for research: approvals, diffs, documents, figures and PDFs.",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "mock": "node server/index.js --mock",
+    "desktop": "electron .",
+    "desktop:mock": "electron . --mock",
+    "icons": "node build/make-ico.mjs",
+    "dist": "node build/make-ico.mjs && electron-builder --win nsis",
+    "test": "node --test",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "Giverny",
+  "main": "desktop/main.mjs",
+  "author": "thatBiologyStudent",
+  "build": {
+    "appId": "com.giverny.desktop",
+    "productName": "Giverny",
+    "executableName": "Giverny",
+    "copyright": "Copyright © 2026 thatBiologyStudent. AGPL-3.0.",
+    "asar": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/**",
+      "server/**",
+      "public/**",
+      "build/icon.ico",
+      "build/icon.png",
+      "package.json",
+      "config.example.json",
+      "LICENSE",
+      "THIRD-PARTY.md",
+      "!**/*.test.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Giverny",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "Giverny",
+      "artifactName": "Giverny-Setup-${version}.exe"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "Giverny-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "Giverny ${version}"
+    }
+  },
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/thatBiologyStudent/giverny#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thatBiologyStudent/giverny.git"
+  }
+}

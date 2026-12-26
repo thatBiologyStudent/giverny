@@ -1,0 +1,37 @@
+# Builds the macOS version of Giverny on GitHub's machines (electron-builder cannot build macOS apps
+# on Windows). The Windows installer is built locally with `npm run dist`.
+# Mac builds happen ONLY when requested: start this from the Actions tab ("Run workflow"). Version tags
+# no longer trigger it, so pushing a release tag costs no Actions minutes. Releases are created by hand
+# with gh; attach the locally built Windows installer to the release page.
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Ad-hoc signed (no Apple Developer ID), so macOS asks once before the first launch.
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Giverny-mac
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 1

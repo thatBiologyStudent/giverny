@@ -1,0 +1,8 @@
+{
+  "defaultAgent": "vibe",
+  "agents": {
+    "vibe": { "name": "Mistral Vibe", "command": "vibe-acp", "args": [] },
+    "gemini": { "name": "Gemini CLI", "command": "gemini", "args": ["--experimental-acp"] },
+    "opencode": { "name": "OpenCode", "command": "opencode", "args": ["acp"] }
+  }
+}

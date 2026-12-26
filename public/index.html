@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giverny</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-top">
+      <button class="icon-btn" id="collapseBtn" title="Collapse sidebar" data-icon="sidebar"></button>
+      <div class="space-switch" id="spaceSwitch" role="tablist">
+        <button data-space="work" role="tab">Work</button>
+        <button data-space="code" role="tab">Code</button>
+      </div>
+    </div>
+    <nav class="side-nav">
+      <button class="nav-item" id="newBtn"><i data-icon="plus"></i><span>New session</span><kbd>Ctrl N</kbd></button>
+      <button class="nav-item" id="searchBtn"><i data-icon="search"></i><span>Search</span><kbd>Ctrl K</kbd></button>
+      <button class="nav-item" id="connectorsNav"><i data-icon="plug"></i><span>Connectors</span></button>
+      <button class="nav-item" id="logsNav"><i data-icon="terminal"></i><span>Agent logs</span></button>
+      <button class="nav-item" id="settingsNav"><i data-icon="gear"></i><span>Settings</span><kbd>Ctrl ,</kbd></button>
+    </nav>
+    <div class="side-scroll" id="sideList"></div>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <button class="icon-btn hidden" id="expandBtn" title="Show sidebar" data-icon="sidebar"></button>
+      <div class="title-wrap">
+        <button id="sessionTitle" class="session-title" title="Session options"></button>
+        <span id="sessionSub" class="session-sub"></span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="themeBtn" title="Light / dark" data-icon="sun"></button>
+        <button class="icon-btn" id="panelBtn" title="Side panel (Ctrl+B)" data-icon="panel"></button>
+        <button class="icon-btn" id="menuBtn" title="More" data-icon="dots"></button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner hidden"></div>
+
+    <section id="transcript">
+      <div id="messages"></div>
+    </section>
+
+    <div id="hero" class="hero hidden">
+      <div class="hero-mark"></div>
+      <h1 id="heroTitle"></h1>
+      <p id="heroSub" class="muted"></p>
+    </div>
+
+    <div id="dock">
+      <div id="planPanel" class="plan hidden"></div>
+      <div id="queue" class="queue hidden"></div>
+      <div id="planBar" class="plan-bar hidden"></div>
+      <div id="composer">
+        <div id="suggest" class="suggest hidden"></div>
+        <div id="attachments" class="attachments"></div>
+        <textarea id="input" rows="1" placeholder="Type / for commands"></textarea>
+        <div class="composer-bar">
+          <button class="icon-btn round" id="plusBtn" title="Add files, connectors…" data-icon="plus"></button>
+          <input type="file" id="fileInput" multiple hidden>
+          <button id="modeBtn" class="chip hidden" title="Permission mode (Shift+Tab)"></button>
+          <span class="spacer"></span>
+          <span id="hint" class="hint"></span>
+          <button id="modelBtn" class="chip ghost hidden" title="Model"></button>
+          <button id="sendBtn" class="send" title="Send (Enter)" data-icon="arrow-up"></button>
+        </div>
+      </div>
+      <div id="underbar">
+        <button id="folderBtn" class="chip ghost" title="Project folder"></button>
+        <span id="extraDirs"></span>
+        <span class="spacer"></span>
+        <span id="costChip" class="under-text"></span>
+        <button id="ctxBtn" class="ctx-ring" title="Context usage"></button>
+      </div>
+      <div id="chips" class="sugg-chips"></div>
+    </div>
+  </main>
+
+  <aside id="panel" class="hidden">
+    <div id="panelResize" title="Drag to resize"></div>
+    <div class="panel-head">
+      <div class="panel-tabs" id="panelTabs">
+        <button data-tab="files">Files</button>
+        <button data-tab="changes">Changes</button>
+        <button data-tab="browser">Browser</button>
+        <button data-tab="terminal">Terminal</button>
+      </div>
+      <button class="icon-btn" id="panelClose" title="Close panel" data-icon="x"></button>
+    </div>
+    <div class="panel-body" id="panelFiles"></div>
+    <div class="panel-body" id="panelChanges"></div>
+    <div class="panel-body browser" id="panelBrowser">
+      <div class="bbar">
+        <button class="icon-btn" id="bBack" title="Back" data-icon="arrow-left"></button>
+        <button class="icon-btn" id="bFwd" title="Forward" data-icon="arrow-right"></button>
+        <button class="icon-btn" id="bReload" title="Reload" data-icon="refresh"></button>
+        <input id="bUrl" type="text" placeholder="Enter a URL, e.g. localhost:3000" spellcheck="false" autocomplete="off">
+        <select id="bDevice" title="Show the page as a phone, tablet or desktop">
+          <option value="desktop">Desktop</option>
+          <option value="laptop">Laptop</option>
+          <option value="tablet">Tablet</option>
+          <option value="tablet-landscape">Tablet ↔</option>
+          <option value="phone">Phone</option>
+          <option value="phone-small">Small phone</option>
+          <option value="phone-landscape">Phone ↔</option>
+          <option value="custom" hidden>Custom</option>
+        </select>
+      </div>
+      <div class="bdialog hidden" id="bDialog"><span id="bDialogText"></span><input id="bDialogInput" class="hidden" spellcheck="false"><button class="btn" id="bDialogOk">OK</button><button class="btn" id="bDialogCancel">Cancel</button></div>
+      <div class="bview" id="bView"><img id="bImg" tabindex="0" alt="" draggable="false"><div class="bempty" id="bEmpty">Open a page here, or ask the agent to check its work in the browser.</div></div>
+    </div>
+    <div class="panel-body term" id="panelTerminal">
+      <div id="termOut"></div>
+      <div class="term-in"><span id="termPrompt">›</span><input id="termInput" type="text" spellcheck="false" autocomplete="off"></div>
+    </div>
+  </aside>
+
+  <aside id="logs" class="hidden">
+    <div class="logs-head"><b>Agent logs</b><button class="icon-btn" id="closeLogs" data-icon="x"></button></div>
+    <pre id="logsBody"></pre>
+  </aside>
+</div>
+
+<div id="popover" class="popover hidden"></div>
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toasts"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
