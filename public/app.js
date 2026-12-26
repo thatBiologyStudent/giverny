@@ -1,7 +1,7 @@
 // Giverny — browser client. Desktop-style chat UI for ACP agents, split into Work (chat) and Code (projects).
 import { renderMarkdown } from "./markdown.js";
 import { extractText, isTextFile, joinPages, kindOf } from "./doclib.js";
-import { pickerModels } from "./picker-filter.js";
+import { pickerModels, withDefaults } from "./picker-filter.js";
 
 const $ = (s) => document.querySelector(s);
 // Let append/replaceChildren skip null/false children (conditional UI parts) instead of printing "null".
@@ -1088,7 +1088,8 @@ function draftOptions() {
 	} catch {}
 	if (!Array.isArray(cached)) return [];
 	const picks = draftCfg[S.space];
-	return cached.filter((o) => !(S.space === "work" && o.id === "agent")).map((o) => (picks[o.id] !== undefined ? { ...o, currentValue: picks[o.id] } : o));
+	const defaults = S.space === "work" ? S.settings?.newWorkSession : S.settings?.newSession;
+	return withDefaults(cached, defaults).filter((o) => !(S.space === "work" && o.id === "agent")).map((o) => (picks[o.id] !== undefined ? { ...o, currentValue: picks[o.id] } : o));
 }
 function modeOption(cs) {
 	const co = optById(cs, (o) => o.category === "mode" || o.id === "mode");
