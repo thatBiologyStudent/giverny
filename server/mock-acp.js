@@ -492,7 +492,7 @@ async function handle(msg) {
 					loadSession: true,
 					promptCapabilities: { image: true, audio: false, embeddedContext: true },
 					mcpCapabilities: { http: true, sse: false },
-					sessionCapabilities: { list: {}, close: {}, delete: {}, additionalDirectories: {} },
+					sessionCapabilities: { list: {}, close: {}, delete: {}, fork: {}, additionalDirectories: {} },
 				},
 				authMethods: [{ id: "browser-auth", name: "Sign in", description: "Sign in from your browser" }],
 			});
@@ -524,6 +524,23 @@ async function handle(msg) {
 			usage(s);
 			return reply(id, { modes: modes(s), configOptions: configOptions(s) });
 		}
+		case "session/fork": {
+			const f = path.join(store, `${params.sessionId}.json`);
+			if (!fs.existsSync(f)) return fail(id, -32002, "Session not found");
+			const from = JSON.parse(fs.readFileSync(f, "utf8"));
+			// Like Vibe: up to and including the message in _meta and its answer; the whole chat without one.
+			const mine = (u) => u.sessionUpdate === "user_message_chunk";
+			const at = params._meta?.messageId;
+			const first = at ? from.history.findIndex((u) => mine(u) && u.messageId === at) : 0;
+			if (first < 0) return fail(id, -32602, "Unknown message");
+			const next = at ? from.history.findIndex((u, k) => k > first && mine(u) && u.messageId !== at) : -1;
+			const i = next < 0 ? from.history.length : next;
+			const s = newState(`mock_${randomUUID().slice(0, 12)}`, params.cwd);
+			s.history = from.history.slice(0, i);
+			s.title = from.title;
+			persist(s);
+			return reply(id, { sessionId: s.id, modes: modes(s), configOptions: configOptions(s) });
+		}
 		case "session/list": {
 			const items = fs
 				.readdirSync(store)
@@ -548,7 +565,7 @@ async function handle(msg) {
 			const links = (params.prompt || []).filter((b) => b.type === "resource_link").map((b) => b.name);
 			const messageId = `um_${Date.now().toString(36)}`;
 			for (const b of params.prompt || []) s.history.push({ sessionUpdate: "user_message_chunk", messageId, content: b });
-			if (params.prompt?.[0]) update(s, { sessionUpdate: "user_message_chunk", messageId, content: params.prompt[0] }, false);
+			persist(s); // like Vibe, the id of a new message is not reported: it comes with session/load
 			const stopReason = await runTurn(s, text + (links.length ? ` (files: ${links.join(", ")})` : ""));
 			return reply(id, { stopReason });
 		}

@@ -28,7 +28,7 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db)$/;
 const SKIP = {
 	// settings.json and state.json are handled on their own (they hold secrets and live in memory).
-	app: /^(canvas-versions|canvas\/([^/]+\/)*node_modules|settings\.json(\.bak|\.tmp)?|key\.bin|state(-mock)?\.json|desktop\.log|window\.json|browser-profile|work|restore-undo|mock-[^/]*|desktop-helper-[^/]*)(\/|$)/,
+	app: /^(canvas-versions|canvas\/([^/]+\/)*node_modules|settings\.json(\.bak|\.tmp)?|key\.bin|state(-mock)?\.json|desktop\.log|window\.json|browser-profile|work|restore-undo|worktrees|discarded|mock-[^/]*|desktop-helper-[^/]*)(\/|$)/,
 	work: /(?!)/,
 	// Caches, logs, the sign-in (it belongs to one computer), and lock and .bak files directly in Vibe's folder.
 	vibe: /^([^/]*\.(lock|bak|tmp)|[^/]*_cache\.json|cache\.toml|skills-registry-cache|locks|pending-callbacks|auth_mechanism\.json|ui_startup_config\.json|logs\/(?!session(\/|$))[^/]*|logs\/session\/(active|unified\/[^/]*\.lock|\.restoring-[^/]*|plugins\/tmp))(\/|$)/,

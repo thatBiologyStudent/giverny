@@ -5,6 +5,7 @@ import { pickerModels, withDefaults } from "./picker-filter.js";
 import { findMessages, wordsOf } from "./chat-find.js";
 import { CANVAS_KINDS, setupCanvas } from "./canvas.js";
 import { setupTerminal } from "./terminal.js";
+import { setupGit } from "./git.js";
 
 const $ = (s) => document.querySelector(s);
 // Let append/replaceChildren skip null/false children (conditional UI parts) instead of printing "null".
@@ -71,6 +72,8 @@ const ICONS = {
 	plot: "M4 4v16h16M8.5 15.5h.01M11.5 11.5h.01M15 12.5h.01M18 7.5h.01",
 	sigma: "M17 5H7l5.5 7L7 19h10",
 	shapes: "M12 3l5 8H7zM4 14h7v7H4zM17.5 14a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
+	branch: "M7 4v10M7 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM17 10c0 4-4 5-7.5 5.5",
+	minus: "M5 12h14",
 	palette: "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2-.5-1.4.3-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10zM7.5 12h.01M9.5 8h.01M14.5 8h.01",
 	"arrow-left": "M19 12H5M11 6l-6 6 6 6",
 	"arrow-right": "M5 12h14M13 6l6 6-6 6",
@@ -226,10 +229,12 @@ function addUserBubble(cs, text, extra = {}) {
 			"div",
 			{ class: "user-acts" },
 			h("button", { class: "icon-btn", title: "Copy", onclick: () => navigator.clipboard.writeText(bubbleText(b)).then(() => toast("Copied")) }, icon("copy")),
+			h("button", { class: "icon-btn rw", title: "Branch from here: a second chat that starts before this message", onclick: () => branchChat(cs, b) }, icon("branch")),
 			h("button", { class: "icon-btn rw", title: "Rewind to here", onclick: () => rewindTo(cs, b) }, icon("undo")),
 		),
 	);
 	if (extra.messageId) b.dataset.mid = extra.messageId;
+	else if (extra.t) b.dataset.t = extra.t; // its id is asked for when it is needed
 	if (text) b.append(text);
 	if (extra.files?.length) b.append(h("div", { class: "user-files" }, ...extra.files.map(fileChip)));
 	if (extra.pics?.length) b.append(h("div", { class: "user-pics" }, ...extra.pics.map(userPic)));
@@ -774,14 +779,13 @@ function applyEvent(cs, ev, live) {
 			}
 			if (ev.midTurn) {
 				addUserBubble(cs, ev.text, { messageId: ev.messageId });
-				cs.el.lastElementChild?.setAttribute("data-mid", "1");
 				cs.el.append(h("div", { class: "msg-auto" }, "Read by the agent while it worked"));
 				break;
 			}
 			if (ev.auto) {
 				endBlock(cs);
 				cs.el.append(h("div", { class: "msg-auto" }, typeof ev.auto === "string" ? ev.auto : "↻ Continue (sent automatically: the agent had stopped mid-step)"));
-			} else addUserBubble(cs, ev.text, { images: ev.images, pics: ev.pics, files: ev.files, messageId: ev.messageId });
+			} else addUserBubble(cs, ev.text, { images: ev.images, pics: ev.pics, files: ev.files, messageId: ev.messageId, t: ev.t });
 			cs.view.turnPending = true;
 			cs.view.turnTools = [];
 			break;
@@ -970,7 +974,7 @@ function sidebarItems() {
 	for (const it of S.history) q.set(it.sessionId, { ...it });
 	for (const id of S.order) {
 		const cs = S.sessions.get(id);
-		if (!q.has(id)) q.set(id, { sessionId: id, title: cs.info.title, cwd: cs.info.cwd, updatedAt: new Date().toISOString(), open: true });
+		if (!q.has(id)) q.set(id, { sessionId: id, title: cs.info.title, cwd: cs.info.cwd, copy: cs.info.copy, branchOf: cs.info.branchOf, updatedAt: new Date().toISOString(), open: true });
 		else if (cs.info.title) q.get(id).title = cs.info.title;
 	}
 	return [...q.values()].filter((it) => spaceOf(it) === S.space).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
@@ -978,7 +982,7 @@ function sidebarItems() {
 function sessionRow(it) {
 	const cs = S.sessions.get(it.sessionId);
 	const more = h("button", { class: "more", title: "More", onclick: (e) => (e.stopPropagation(), sessionMenu(e.currentTarget, it)) }, icon("dots"));
-	return h("button", { class: `row${it.sessionId === S.active ? " active" : ""}`, title: it.title || "", onclick: () => openHistory(it) }, cs ? h("span", { class: dotClass(cs) }) : null, h("span", { class: "t" }, it.title || "New session"), h("span", { class: "when" }, ago(it.updatedAt)), more);
+	return h("button", { class: `row${it.sessionId === S.active ? " active" : ""}`, title: it.title || "", onclick: () => openHistory(it) }, cs ? h("span", { class: dotClass(cs) }) : null, it.copy ? h("span", { class: "row-mark", title: it.copy.gone ? "Its copy of the project was removed" : `Own copy, branch ${it.copy.branch}` }, icon("copy")) : it.branchOf ? h("span", { class: "row-mark", title: `Branched from “${it.branchOf.title}”` }, icon("branch")) : null, h("span", { class: "t" }, it.title || "New session"), h("span", { class: "when" }, ago(it.updatedAt)), more);
 }
 function renderSidebar() {
 	const list = $("#sideList");
@@ -994,9 +998,10 @@ function renderSidebar() {
 		if (S.draftCwd && !groups.has(S.draftCwd.toLowerCase())) groups.set(S.draftCwd.toLowerCase(), { cwd: S.draftCwd, items: [] });
 		const hidden = S.config?.hiddenProjects || [];
 		for (const it of items) {
-			const k = (it.cwd || "").toLowerCase();
-			if (hidden.some((p) => samePath(p, it.cwd)) && !S.sessions.has(it.sessionId)) continue;
-			if (!groups.has(k)) groups.set(k, { cwd: it.cwd, items: [] });
+			const home = it.copy?.project || it.cwd || ""; // sessions in a copy are listed with their project
+			const k = home.toLowerCase();
+			if (hidden.some((p) => samePath(p, home)) && !S.sessions.has(it.sessionId)) continue;
+			if (!groups.has(k)) groups.set(k, { cwd: home, items: [] });
 			groups.get(k).items.push(it);
 		}
 		list.append(h("div", { class: "side-label" }, "Projects"));
@@ -1077,7 +1082,7 @@ function currentAgentId() {
 function renderTop() {
 	const cs = activeCs();
 	$("#sessionTitle").textContent = cs ? cs.info.title || "New session" : "";
-	$("#sessionSub").textContent = cs && spaceOf(cs.info) === "code" ? basename(cs.info.cwd) : "";
+	$("#sessionSub").textContent = cs && spaceOf(cs.info) === "code" ? basename(cs.info.copy?.project || cs.info.cwd) : "";
 	$("#expandBtn").classList.toggle("hidden", !$("#app").classList.contains("collapsed"));
 }
 function greeting() {
@@ -1308,7 +1313,7 @@ function renderUnderbar() {
 	const work = S.space !== "code"; // no folder to choose
 	fb.classList.toggle("hidden", work);
 	const cwd = cs ? cs.info.cwd : S.draftCwd;
-	fb.replaceChildren(icon("folder"), h("span", {}, cwd ? basename(cwd) : "Choose folder"), cs ? null : icon("chev-down"));
+	fb.replaceChildren(icon("folder"), h("span", {}, cwd ? basename(cs?.info.copy?.project || cwd) : "Choose folder"), cs ? null : icon("chev-down"));
 	fb.title = cwd || "Choose a project folder";
 	const u = cs?.info.usage;
 	const ring = $("#ctxBtn");
@@ -1347,11 +1352,32 @@ function renderExtraDirs(cs, cwd, work) {
 		save([...dirs, d]);
 	};
 	box.replaceChildren(
+		...copyChip(cs, cwd),
 		...dirs.map((d) =>
 			h("span", { class: "chip ghost dir-chip", title: `${d}\nAlso in this session` }, icon("folder"), h("span", {}, basename(d)), h("button", { class: "x", title: busy ? "Wait until the agent is done" : "Remove from this session", disabled: busy, onclick: () => save(dirs.filter((x) => x !== d)) }, "✕")),
 		),
 		h("button", { class: "chip ghost dir-add", title: busy ? "Wait until the agent is done" : "Add another folder the agent can work in", disabled: busy, onclick: add }, "+", dirs.length ? null : h("span", {}, " Folder")),
 	);
+}
+// A session can work in its own copy of the project (a Git worktree): chosen before the first message.
+const repos = new Map(); // folder → { ok, at }
+function copyChip(cs, cwd) {
+	if (cs) return cs.info.copy ? [h("button", { class: "chip ghost", title: `This chat works in its own copy:\n${cs.info.cwd}`, onclick: () => showGit() }, icon("branch"), h("span", {}, cs.info.copy.branch))] : [];
+	const known = repos.get(cwd);
+	if (!known || Date.now() - known.at > 20000) {
+		repos.set(cwd, { ok: known?.ok, at: Date.now() });
+		api("GET", `/api/git?cwd=${encodeURIComponent(cwd)}`).then((r) => {
+			const ok = !!(r.repo && r.head);
+			repos.set(cwd, { ok, at: Date.now() });
+			if (ok !== !!known?.ok) renderUnderbar();
+		}, () => {});
+	}
+	if (!known?.ok) return [];
+	return [h("button", { class: `chip ghost copy-chip${S.draftCopy ? " on" : ""}`, role: "switch", "aria-checked": String(!!S.draftCopy), title: "The session gets its own copy of the project and its own branch, so several can work at the same time without getting in each other's way. It starts from the last commit. You bring the work back in Changes › Git.", onclick: () => ((S.draftCopy = !S.draftCopy), renderUnderbar()) }, icon(S.draftCopy ? "check" : "copy"), h("span", {}, "Own copy"))];
+}
+function showGit() {
+	P.changesView = "git";
+	openPanel("changes");
 }
 function renderBanner() {
 	const cs = activeCs();
@@ -1415,6 +1441,7 @@ function sessionMenu(anchor, it) {
 		return [
 			cs ? pi("Rename…", () => renameSession(cs), { icon: "file" }) : null,
 			cs ? pi("Export as Markdown", () => exportSession(cs), { icon: "arrow-right" }) : null,
+			cs ? pi("Branch this chat", () => branchChat(cs), { icon: "branch" }) : null,
 			pi("Copy session ID", () => navigator.clipboard.writeText(it.sessionId).then(() => toast("Session ID copied")), { icon: "copy" }),
 			cs ? pi("Close", () => closeSession(cs.id), { icon: "x" }) : null,
 			h("hr"),
@@ -1450,6 +1477,7 @@ function topMenu(anchor) {
 			cs ? pi("Rename…", () => renameSession(cs), { icon: "file" }) : null,
 			cs ? pi("Export as Markdown", () => exportSession(cs), { icon: "arrow-right" }) : null,
 			cs ? pi("Copy session ID", () => navigator.clipboard.writeText(cs.id).then(() => toast("Session ID copied")), { icon: "copy" }) : null,
+			cs ? pi("Branch this chat", () => branchChat(cs), { icon: "branch", sub: "Try something else without losing this one" }) : null,
 			cs && spaceOf(cs.info) !== "canvas" ? pi(cs.info.canvas ? "Back to chat" : "Open in canvas", () => (cs.info.canvas ? canvas.close(cs) : canvas.open(cs)), { icon: "monitor" }) : null,
 			pi("Settings", () => showSettings(), { icon: "gear", right: h("kbd", {}, "Ctrl ,") }),
 			pi("Agent logs", () => toggleLogs(true), { icon: "terminal" }),
@@ -1577,12 +1605,14 @@ async function createSession(opts) {
 	const body = { agent: opts.agent || S.config.defaultAgent, space: opts.space || S.space };
 	if (body.space === "code") body.cwd = opts.cwd;
 	if (body.space === "code" && S.draftDirs.length) body.dirs = S.draftDirs.filter((d) => !samePath(d, opts.cwd));
+	if (body.space === "code" && S.draftCopy && repos.get(opts.cwd)?.ok) Object.assign(body, { copy: true, name: opts.name });
 	if (body.space === "canvas") Object.assign(body, { kind: S.canvasKind, name: opts.name, style: S.canvasStyle || undefined });
 	if (Object.keys(draftCfg[body.space]).length) body.config = { ...draftCfg[body.space] };
 	if (hasProject(body.space) && draftPlan) body.plan = true;
 	if (hasProject(body.space) && draftOrch !== null) body.orchestrator = draftOrch;
 	const r = await api("POST", "/api/sessions", body);
 	if (body.dirs) S.draftDirs = [];
+	S.draftCopy = false;
 	draftCfg[body.space] = {};
 	draftPlan = false;
 	draftOrch = null;
@@ -1599,7 +1629,7 @@ async function createSession(opts) {
 // "New session": show the empty composer. Code sessions need a folder; one is asked for on send if missing.
 function newSession(cwd) {
 	if (cwd) S.draftCwd = cwd;
-	else if (S.space === "code" && !S.draftCwd) S.draftCwd = activeCs()?.info.cwd || S.config?.recentProjects?.[0] || null;
+	else if (S.space === "code" && !S.draftCwd) S.draftCwd = activeCs()?.info.copy?.project || activeCs()?.info.cwd || S.config?.recentProjects?.[0] || null;
 	if (cwd && S.space !== "code") S.space = "code";
 	setActive(null);
 }
@@ -2298,7 +2328,7 @@ function confirmDialog(title, text, okLabel = "OK", danger = false) {
 			closeModal();
 			resolve(v);
 		};
-		openModal(h("h2", {}, title), h("p", { class: "muted", style: "margin:0" }, text), h("div", { class: "modal-foot" }, h("button", { class: "secondary", onclick: () => done(false) }, "Cancel"), h("button", { class: danger ? "danger-btn" : "btn primary", onclick: () => done(true) }, okLabel)));
+		openModal(h("h2", {}, title), h("p", { class: "muted", style: "margin:0;white-space:pre-wrap" }, text), h("div", { class: "modal-foot" }, h("button", { class: "secondary", onclick: () => done(false) }, "Cancel"), h("button", { class: danger ? "danger-btn" : "btn primary", onclick: () => done(true) }, okLabel)));
 		S.modalClosed = () => done(false);
 	});
 }
@@ -2689,11 +2719,11 @@ function allowanceRows() {
 }
 
 // ---------------- side panel: Files, Changes, Browser ----------------
-const P = { tab: localStorage.getItem("acp-panel-tab") || "files", open: false, filesFor: null, expanded: new Set(), viewing: null, changeSel: null, stream: null, binfo: null };
+const P = { tab: localStorage.getItem("acp-panel-tab") || "files", open: false, filesFor: null, expanded: new Set(), viewing: null, changeSel: null, changesView: localStorage.getItem("acp-changes-view") || "chat", stream: null, binfo: null };
 function openPanel(tab, arg) {
 	P.open = true;
 	if (tab) P.tab = tab;
-	if (tab === "changes" && arg) P.changeSel = arg;
+	if (tab === "changes" && arg) (P.changeSel = arg), (P.changesView = "chat");
 	if (tab === "files" && arg) P.viewing = arg;
 	localStorage.setItem("acp-panel-tab", P.tab);
 	$("#panel").classList.remove("hidden");
@@ -2863,8 +2893,26 @@ function sessionChanges() {
 			}
 	return m;
 }
+// Two views: what this chat's agent edited, and everything since the last commit (public/git.js).
+const gitView = setupGit({
+	api, h, icon, toast, popover, pi, ago,
+	ask: (title, text, yes) => confirmDialog(title, text, yes, /^(Throw|Remove|Commit anyway)/.test(yes)),
+	choose: choiceDialog,
+	say: (text) => (($("#input").value = text), autosize(), renderComposer(), $("#input").focus()),
+	copyRemoved: (cwd) => {
+		for (const cs of [...S.sessions.values()]) if (samePath(cs.info.cwd, cwd)) dropSession(cs.id);
+		refreshHistory();
+	},
+});
+document.addEventListener("close-popover", closePopover);
+window.addEventListener("focus", () => P.open && P.tab === "changes" && P.changesView === "git" && gitView.refresh());
 function renderChangesPanel() {
-	const box = $("#panelChanges");
+	const panel = $("#panelChanges");
+	const seg = (id, label) => h("button", { class: P.changesView === id ? "on" : "", role: "tab", "aria-selected": String(P.changesView === id), onclick: () => ((P.changesView = id), localStorage.setItem("acp-changes-view", id), renderChangesPanel()) }, label);
+	let box = panel.querySelector(".chg-body");
+	if (!box) panel.replaceChildren(h("div", { class: "chg-tabs", role: "tablist" }), (box = h("div", { class: "chg-body" })));
+	panel.firstChild.replaceChildren(seg("chat", "This chat"), seg("git", "Git"));
+	if (P.changesView === "git") return gitView.render(box, panelCwd());
 	const cs = activeCs();
 	const ch = sessionChanges();
 	if (!cs || !ch.size) return box.replaceChildren(h("div", { class: "empty-side" }, "No file changes in this session yet."));
@@ -5057,12 +5105,21 @@ function bubbleText(b) {
 		.map((n) => n.textContent)
 		.join("");
 }
+/** The agent's id of a message; those sent since the chat was opened are looked up first. */
+async function messageIdOf(cs, b) {
+	if (!b.dataset.mid) {
+		const { ids } = await api("POST", `/api/sessions/${sid(cs)}/message-ids`, {});
+		for (const x of cs.el.querySelectorAll(".msg-user[data-t]:not([data-mid])")) if (ids[x.dataset.t]) x.dataset.mid = ids[x.dataset.t];
+	}
+	if (!b.dataset.mid) throw new Error("The agent does not keep this message as one of its own, so you cannot go back to it. Take the one before or after it.");
+	return b.dataset.mid;
+}
 async function rewindTo(cs, b) {
-	const messageId = b.dataset.mid;
-	if (!messageId) return;
 	if (cs.info.busy) return toast("Stop the agent first.", "error");
+	let messageId;
 	let preview = null;
 	try {
+		messageId = await messageIdOf(cs, b);
 		preview = await api("POST", `/api/sessions/${sid(cs)}/rewind`, { messageId, preview: true });
 	} catch (e) {
 		return toast(e.message, "error");
@@ -5084,6 +5141,27 @@ async function rewindTo(cs, b) {
 		autosize();
 		$("#input").focus();
 		toast("Rewound");
+	} catch (e) {
+		toast(e.message, "error");
+	}
+}
+// A second chat with the same past. From a message: up to it, with its text in the composer to change. This chat stays.
+async function branchChat(cs, b = null) {
+	if (cs.info.busy) return toast("Stop the agent first, or wait until it is done.", "error");
+	const text = b ? bubbleText(b) : "";
+	try {
+		toast("Branching…");
+		const r = await api("POST", `/api/sessions/${sid(cs)}/fork`, b ? { messageId: await messageIdOf(cs, b) } : {});
+		const next = clientSession(r.session);
+		await loadLog(next);
+		next.draft = text;
+		setActive(next.id);
+		$("#input").value = text;
+		autosize();
+		renderComposer();
+		$("#input").focus();
+		refreshHistory();
+		toast("This is the branch. The first chat is unchanged; both work on the same files.");
 	} catch (e) {
 		toast(e.message, "error");
 	}
@@ -5190,7 +5268,7 @@ function connect() {
 			case "event": {
 				const cs = S.sessions.get(msg.sessionId);
 				if (cs) applyEvent(cs, msg.data, true);
-				if (msg.data.kind === "turn_end") refreshHistory();
+				if (msg.data.kind === "turn_end") refreshHistory(), schedulePanel();
 				break;
 			}
 			case "reset": {

@@ -519,7 +519,7 @@ select.set-in { min-width: 180px; cursor: pointer; }
 .msg-user { position: relative; }
 .user-acts { position: absolute; right: calc(100% + 4px); top: 4px; display: none; gap: 2px; white-space: normal; }
 .msg-user:hover .user-acts { display: flex; }
-.msg-user:not([data-mid]) .user-acts .rw { display: none; }
+.msg-user:not([data-mid], [data-t]) .user-acts .rw { display: none; }
 .user-acts .icon-btn { width: 26px; height: 26px; }
 
 /* ---------- ! shell cards ---------- */
@@ -761,3 +761,38 @@ html.os-darwin.desktop #app.canvas.collapsed #topbar { padding-left: 14px; }
 @media (max-width: 1180px) { .cv-bar .cv-btn:not(.wide) span { display: none; } #app.canvas { --chat-w: 340px; } }
 #app.canvas .composer-bar .send { flex: none; } #app.canvas #modelBtn { min-width: 0; flex: 0 1 auto; } #app.canvas .session-title { max-width: 100%; } #app.canvas #hint { display: none; }
 #app.canvas .composer-bar .spacer { flex: 1 1 0; }
+
+/* Changes panel: This chat | Git */
+.chg-tabs { display: flex; gap: 2px; padding: 2px; margin: 0 0 8px; background: var(--bg-2); border-radius: 9px; width: max-content; }
+.chg-tabs button { border: 0; background: none; border-radius: 7px; padding: 3px 12px; font-size: 12.5px; color: var(--muted); }
+.chg-tabs button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.git-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.git-row .spacer, .git-sec .grow { flex: 1; }
+.git-top { padding-bottom: 8px; }
+.git-row .btn { padding: 4px 11px; font-size: 13px; }
+.git-row .btn:disabled, .git-sec .link:disabled { opacity: 0.45; cursor: default; }
+.git-branch { max-width: 60%; } .git-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-body .sub { color: var(--faint); font-size: 12px; font-family: var(--sans); white-space: nowrap; }
+.git-box, .git-copy { border: 1px solid var(--border); border-radius: 11px; padding: 9px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); }
+.git-copy b { display: block; font-weight: 600; font-size: 13px; }
+.git-copy .sub { white-space: normal; }
+.git-msg { width: 100%; box-sizing: border-box; resize: none; border: 0; background: none; color: var(--text); font: 13px/1.5 var(--sans); outline: none; padding: 2px 3px; }
+.git-box:focus-within { border-color: var(--faint); }
+.git-who { font-size: 11.5px; color: var(--faint); overflow-wrap: anywhere; padding: 0 3px; }
+.git-warn { font-size: 12.5px; color: var(--warn); padding: 4px 8px 10px; }
+.git-sec { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--faint); padding: 10px 8px 4px; }
+.git-sec .link { font-size: 12px; }
+.git-file { display: flex; gap: 8px; align-items: center; min-height: 30px; padding: 2px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.git-file:hover, .git-file.on { background: var(--bg-2); color: var(--text); }
+.git-file .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-file b { font-weight: 500; color: var(--text); } .git-file i { font-style: normal; font-size: 12px; color: var(--faint); }
+.git-file .k { font: 600 11px var(--mono); width: 12px; color: var(--accent); } .git-file .k-A { color: var(--ok); } .git-file .k-D, .git-file .k-U { color: var(--danger); }
+.git-file .a, .git-file .d { font: 12px var(--mono); } .git-file .a { color: var(--ok); } .git-file .d { color: var(--danger); }
+.git-file .acts { display: flex; opacity: 0; } .git-file:hover .acts, .git-file.on .acts, .git-file:focus-within .acts { opacity: 1; }
+.git-file .acts .icon-btn { width: 24px; height: 24px; padding: 4px; }
+.git-secret { color: var(--warn); display: flex; } .git-secret svg.i { width: 14px; height: 14px; }
+.git-log .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-2); margin: 0 3px; flex: none; } .git-log .dot.new { background: var(--accent); }
+.git-diff { margin: 4px 0 8px; max-height: 60vh; overflow: auto; }
+.git-new-row { display: flex; gap: 6px; padding: 2px 8px 8px; } .git-new { flex: 1; min-width: 150px; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 13px; }
+.row-mark { display: flex; color: var(--faint); } .row-mark svg.i { width: 13px; height: 13px; }
+.copy-chip.on { color: var(--accent); }

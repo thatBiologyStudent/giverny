@@ -127,6 +127,10 @@ export class CanvasSessions {
 		this.state.canvas[id] = { ...this.state.canvas[id], ...patch };
 		this.saveState();
 	}
+	/** A branch of a chat shows the same thing in the canvas. */
+	copyTo(from, to) {
+		if (this.state.canvas[from]) this.set(to, structuredClone(this.state.canvas[from]));
+	}
 	/** Whether this chat is shown in the canvas now. */
 	open(id, cwd) {
 		return this.is(cwd) || !!this.state.canvas[id]?.open;

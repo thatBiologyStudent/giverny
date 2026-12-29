@@ -305,6 +305,38 @@ export class AgentHost {
 		return s;
 	}
 
+	/** A second chat that knows this one up to a message (not including it), or all of it. The first stays as it is. */
+	async fork(sessionId, messageId, title) {
+		const s = this.#get(sessionId);
+		if (s.busy) throw new Error("Stop the agent first, or wait until it is done.");
+		if (!this.init?.agentCapabilities?.sessionCapabilities?.fork) throw new Error("This agent cannot branch chats.");
+		await this.hiddenRun?.catch(() => {});
+		let child;
+		// Vibe branches after a message and its answer, so to leave a message out, take the one before it.
+		const all = messageId ? await this.#replay(s) : [];
+		const at = all.findIndex((m) => m.id === messageId);
+		if (messageId && at < 0) throw new Error("The agent no longer has this message, so you cannot branch there.");
+		if (at === 0) {
+			child = await this.newSession(s.cwd, s.dirs || []); // nothing comes before the first one
+			child.title = title;
+		} else {
+			// Vibe reads the message from _meta only, and copies the whole chat when it finds none.
+			const r = await this.#openChat(this.conn, "session/fork", { sessionId, cwd: s.cwd, ...this.#dirParams(s.dirs), mcpServers: AgentHost.mcpServersFor(this, s.cwd), ...(at > 0 ? { _meta: { messageId: all[at - 1].id } } : {}) });
+			child = await this.loadSession(r.sessionId, s.cwd, title, true, [...(s.dirs || [])]); // the fork itself does not send the history
+			if (at > 0 && (await this.#replay(child)).length > at) {
+				await this.deleteSession(child.sessionId).catch(() => {});
+				throw new Error("This version of the agent cannot branch at a message, only the whole chat.");
+			}
+		}
+		// Same model, thinking and permissions as the chat it comes from. The model first: the levels depend on it.
+		for (const id of ["agent", "model", "thinking", "mode"]) {
+			const of = (x) => x.configOptions.find((o) => o.id === id);
+			const want = of(s)?.currentValue;
+			if (want && of(child) && of(child).currentValue !== want) await this.setConfig(child.sessionId, id, want).catch((e) => console.warn(`Branch, ${id}: ${e.message}`));
+		}
+		return child;
+	}
+
 	// Changes a session's extra folders: Vibe fixes them when a session opens, so close it and open it again.
 	async setDirs(sessionId, dirs) {
 		const s = this.#get(sessionId);
@@ -457,8 +489,8 @@ export class AgentHost {
 			blocks = [{ type: "text", text: s.dirsNote }, ...blocks];
 			s.dirsNote = null;
 		}
-		this.conn
-			.request("session/prompt", { sessionId, prompt: blocks })
+		const start = () => this.conn.request("session/prompt", { sessionId, prompt: blocks });
+		(s.collecting ? s.collecting.then(start, start) : start())
 			.then((r) => this.#turnEnded(s, r?.stopReason || "end_turn"))
 			.catch((e) => this.#turnEnded(s, "error", e));
 	}
@@ -514,6 +546,32 @@ export class AgentHost {
 	async authenticate(methodId) {
 		await this.ensureStarted();
 		return this.conn.request("authenticate", { methodId });
+	}
+
+	/** Your messages as the agent keeps them, in order: loading an open chat again replays it. Read here, not shown. */
+	#replay(s) {
+		s.collecting ||= (async () => {
+			const got = (s.replay = new Map()); // id → its texts
+			try {
+				await this.#openChat(this.conn, "session/load", { sessionId: s.sessionId, cwd: s.cwd, ...this.#dirParams(s.dirs), mcpServers: AgentHost.mcpServersFor(this, s.cwd) });
+			} finally {
+				s.replay = null;
+				s.collecting = null;
+			}
+			return [...got].map(([id, texts]) => ({ id, texts }));
+		})();
+		return s.collecting;
+	}
+	/**
+	 * The ids of your messages, by the time they were logged: { [t]: id }. Rewind and branch need them, but Vibe
+	 * does not report the id of a message sent in this run.
+	 */
+	async messageIds(sessionId) {
+		const s = this.#get(sessionId);
+		if (s.busy) throw new Error("Stop the agent first, or wait until it is done.");
+		const mine = s.log.filter((e) => e.kind === "user" && !e.midTurn);
+		if (mine.some((e) => !e.messageId && !e.auto) && this.init?.agentCapabilities?.loadSession) matchMessages(mine, await this.#replay(s));
+		return Object.fromEntries(mine.filter((e) => e.messageId).map((e) => [e.t, e.messageId]));
 	}
 
 	/** Vibe extension: rewind the conversation to before a user message, optionally restoring files. */
@@ -606,6 +664,13 @@ export class AgentHost {
 		const s = this.sessions.get(params.sessionId);
 		if (!s) return;
 		const u = params.update || {};
+		if (s.replay && /^(user_message_chunk|agent_|tool_call|plan$|session_info)/.test(u.sessionUpdate)) {
+			if (u.sessionUpdate === "user_message_chunk" && u.messageId) {
+				if (!s.replay.has(u.messageId)) s.replay.set(u.messageId, []);
+				if (u.content?.type === "text") s.replay.get(u.messageId).push(u.content.text);
+			}
+			return;
+		}
 		switch (u.sessionUpdate) {
 			case "session_info_update":
 				if (u.title) s.title = u.title;
@@ -710,6 +775,27 @@ export class AgentHost {
 
 	stop() {
 		this.conn?.stop();
+	}
+}
+
+/** Gives logged messages the id of the replayed message with the same text, from the last one back. */
+export function matchMessages(events, replayed) {
+	let end = replayed.length;
+	for (const e of [...events].reverse()) {
+		if (e.messageId) {
+			const i = replayed.findIndex((r) => r.id === e.messageId);
+			if (i >= 0) end = Math.min(end, i);
+			continue;
+		}
+		const text = String(e.text || "").trim();
+		if (!text || e.auto) continue;
+		for (let i = end - 1; i >= 0; i--) {
+			const all = replayed[i].texts.join("\n").trim(); // guidance may stand before it, attached files after it
+			if (!replayed[i].texts.some((t) => t.trim() === text) && !all.endsWith(`\n${text}`) && !all.startsWith(`${text}\n`)) continue;
+			e.messageId = replayed[i].id;
+			end = i;
+			break;
+		}
 	}
 }
 

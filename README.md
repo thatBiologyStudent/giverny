@@ -230,7 +230,7 @@ mode and starts the work; **Keep planning** lets you ask for changes first.
 | Attachments | Any file, not just images (up to 20 per message, 25 MB each). Text files (`.md`, `.json`, code, CSV…) go to the agent in full. For PDF, Word, PowerPoint and Excel files the app extracts the text and tells the agent where the original is. Other files are sent as a link to the saved copy. Copies are kept in `~/.giverny/attachments` |
 | Documents | Click a PDF, `.docx`, `.pptx` or `.xlsx` in the Files panel or an attachment to view it. **Quick** renders it in the app; **Exact** converts it with Microsoft Office or LibreOffice for the real layout |
 | Context | Ring under the composer; click it for context use, cached and output tokens, cost, speed and environment |
-| Side panel | `Ctrl+B` or the panel button. **Files**: project tree and viewer, files the agent changed are highlighted. **Changes**: every file edited in the session with its diffs. **Browser**: see below |
+| Side panel | `Ctrl+B` or the panel button. **Files**: project tree and viewer, files the agent changed are highlighted. **Changes**: every file edited in the session with its diffs, and Git (see below). **Browser**: see below |
 | Browser | A headless Edge (or Chrome, Brave or Vivaldi) streamed live into the panel. You can type a URL, click, scroll and type in it. Code sessions also get it as tools (`browser_navigate`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_read`, `browser_console`, …), so the agent can open your dev server and check its own work. The panel opens by itself when the agent uses it, and screenshots show in the chat. It uses its own profile in `~/.giverny/browser-profile`, not signed in to anything |
 | Allowance | Plan and monthly Vibe allowance (% used, reset date) in the sidebar footer and the account menu, from Vibe's `account/read`. Refreshed after every turn. Hitting the limit shows the reset date |
 | Settings | `Ctrl+,`, the sidebar or `/settings`. See the next section |
@@ -238,6 +238,9 @@ mode and starts the work; **Keep planning** lets you ask for changes first.
 | Instructions | Start a message with `# ` to add that line to your user or project `AGENTS.md` |
 | Shell | Start a message with `!` (Code) to run a command in the project folder. The output shows in the chat and goes with your next message |
 | Terminal | A Terminal tab in the side panel (`` Ctrl+` ``): your own shell in the project folder (PowerShell on Windows), with colors, passwords, editors and other full-screen programs. Several per folder; they keep running while you look elsewhere and end with the app. **Add to chat** puts selected output into your message. The agent has no tool to see or use them |
+| Git | Side panel › Changes › Git: everything since the last commit with its diffs. Stage, unstage, commit, switch or create branches, pull and push. **Write message** lets the model suggest a commit message; it gets the differences, but never the content of files that may hold passwords. The name and address the commit will carry stand under the message. Pushing asks first and never overwrites the server; pulling only when it can be done without a merge. Changes you throw away stay in `~/.giverny/discarded` for 30 days. Nothing here changes files while an agent works in the folder |
+| Branch a chat | Hover a message of yours and click the branch button: a second chat that knows everything before it, with its text in the composer. **Branch this chat** in the chat's menu copies all of it. The first chat stays. Only the conversation is branched; both chats work on the same files |
+| Own copy | Under the composer of a new Code session, in projects with Git. The session gets its own copy of the project and its own branch (a Git worktree in `~/.giverny/worktrees`), so several can work side by side. It starts from the last commit, without files Git ignores. In Changes › Git you bring the commits back into the project and remove the copy. When both sides changed the same places, nothing is merged and the agent can sort it out in the copy |
 | Rewind | Hover a message of yours and click the rewind arrow to go back to before it: the conversation only, or the conversation and the files. Its text goes back into the composer (Vibe's rewind) |
 | Updates | Giverny and the Vibe command line both tell you about new versions and update from inside the app |
 | Other | Desktop notifications and a done sound, light/dark/system theme, collapsible sidebar (`Ctrl+\`), agent logs, keyboard shortcuts (`/help`) |
@@ -367,6 +370,7 @@ after an install, look at Defender's protection history and
 server/acp.js       JSON-RPC 2.0 over stdio (both directions)
 server/agents.js    agent process + sessions, event log for replays
 server/index.js     HTTP API and SSE stream (loopback only, custom-header CSRF guard)
+server/git.js       the Git view: changes, commits, branches, push and pull, and copies for sessions; public/git.js draws it
 server/files.js     @-mention search and folder picker
 server/pricing.js   model prices for the picker
 server/browser.js   headless Edge/Chrome over the DevTools protocol (screencast, input)
