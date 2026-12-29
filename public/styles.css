@@ -131,7 +131,8 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .icon-btn.round { border: 1px solid var(--border); border-radius: 50%; width: 30px; height: 30px; }
 .banner { margin: 4px auto 0; width: min(760px, calc(100% - 48px)); padding: 10px 14px; border-radius: 10px; background: var(--danger-soft); border: 1px solid var(--danger); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
-#transcript { flex: 1; overflow-y: auto; padding: 18px 0 12px; }
+/* contain: the chat never sizes the page around it. Without it every keystroke lays out the whole conversation again. */
+#transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 0 12px; contain: strict; }
 #messages { max-width: 780px; margin: 0 auto; padding: 0 28px; }
 .tab-transcript { display: flex; flex-direction: column; gap: 16px; }
 
