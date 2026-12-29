@@ -1,6 +1,6 @@
 {
   "name": "giverny",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "A desktop app for Mistral Vibe, for code and for research: approvals, diffs, documents, figures and PDFs.",
   "type": "module",
