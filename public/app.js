@@ -1,8 +1,9 @@
-// Giverny — browser client. Desktop-style chat UI for ACP agents, split into Work (chat) and Code (projects).
+// Giverny — browser client. Desktop-style chat UI for ACP agents, split into Work (chat), Code (projects) and Canvas (things to look at).
 import { renderMarkdown } from "./markdown.js";
 import { extractText, isTextFile, joinPages, kindOf } from "./doclib.js";
 import { pickerModels, withDefaults } from "./picker-filter.js";
 import { findMessages, wordsOf } from "./chat-find.js";
+import { CANVAS_KINDS, setupCanvas } from "./canvas.js";
 
 const $ = (s) => document.querySelector(s);
 // Let append/replaceChildren skip null/false children (conditional UI parts) instead of printing "null".
@@ -54,6 +55,15 @@ const ICONS = {
 	trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 	refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
 	panel: "M4 5h16v14H4zM15 5v14",
+	play: "M8 5l11 7-11 7z",
+	redo: "M5 12a7 7 0 1 0 2-5M7 3v4h4M10.5 9.5l4 2.5-4 2.5z",
+	comment: "M4 5h16v11H9l-5 4z",
+	monitor: "M3 5h18v11H3zM9 20h6M12 16v4",
+	tablet: "M6 3h12v18H6zM11 18h2",
+	phone: "M8 3h8v18H8zM11 18h2",
+	clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2",
+	alert: "M12 4 3 20h18zM12 10v4M12 17h.01",
+	slides: "M4 5h16v11H4zM12 16v4M8 20h8",
 	"arrow-left": "M19 12H5M11 6l-6 6 6 6",
 	"arrow-right": "M5 12h14M13 6l6 6-6 6",
 	file: "M6 3h8l4 4v14H6zM14 3v4h4",
@@ -94,7 +104,8 @@ const S = {
 	active: null,
 	history: [],
 	logs: [],
-	space: localStorage.getItem("acp-space") === "work" ? "work" : "code",
+	space: ["work", "canvas"].includes(localStorage.getItem("acp-space")) ? localStorage.getItem("acp-space") : "code",
+	canvasKind: "web", // what the next Canvas project makes
 	draftCwd: null, // folder chosen for the next Code session
 	draftDirs: [], // extra folders for the next Code session
 	closedProjects: new Set(JSON.parse(localStorage.getItem("acp-closed-projects") || "[]")),
@@ -118,6 +129,8 @@ function freshView() {
 }
 const activeCs = () => (S.active ? S.sessions.get(S.active) : null);
 const agentOf = (cs) => S.agents.get(cs?.info.agent);
+// Code and Canvas chats have a folder of their own and the tools to work in it.
+const hasProject = (space) => space !== "work";
 const spaceOf = (x) => x?.space || (S.config && samePath(x?.cwd, S.config.workDir) ? "work" : "code");
 const samePath = (a, b) => !!a && !!b && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 
@@ -257,7 +270,7 @@ function appendText(cs, type, messageId, text) {
 	seg.text += text;
 	scheduleRender(seg.render);
 }
-const isGuidance = (c) => (c?.type === "text" && /^\[Session guidance from [\w ]+ settings\]/.test(c.text)) || (c?.type === "resource" && String(c.resource?.uri || "").includes("://guidance/"));
+const isGuidance = (c) => (c?.type === "text" && /^\[(Session guidance from [\w ]+|From the [\w ]+ canvas)\]/.test(c.text)) || (c?.type === "resource" && String(c.resource?.uri || "").includes("://guidance/"));
 function contentText(c) {
 	if (!c) return "";
 	if (c.type === "text") return c.text;
@@ -499,6 +512,39 @@ function renderDiff(df) {
 	return el;
 }
 
+// ----- "Open in canvas" card: pages, slides and documents a turn made in Work or Code -----
+function madeFiles(cs, tools) {
+	const out = new Map();
+	const add = (p) => {
+		const full = p && joinPath(cs.info.cwd, String(p));
+		if (full && full.toLowerCase().startsWith(cs.info.cwd.toLowerCase())) out.set(full.toLowerCase(), full);
+	};
+	for (const t of tools) {
+		const d = t.data;
+		if (d.status !== "completed") continue;
+		for (const df of d.diffs) if (/\.(html?|svg)$/i.test(df.path)) add(df.path);
+		const made = /(?:^|\n)(?:Made|Wrote) (.+?\.(?:pptx|docx|pdf))\b/.exec(d.text || "");
+		if (made && /make_slides|make_document|create_pdf|edit_pdf/.test(`${d.title} ${d.toolName || ""}`)) add(made[1]);
+	}
+	// The design source and its result are one thing.
+	const all = [...out.values()];
+	const stem = (p) => p.replace(/\.[^.\\/]+$/, "").replace(/\.(slides|document)$/, "").toLowerCase();
+	return all.filter((p) => !/\.html?$/i.test(p) || !all.some((q) => q !== p && !/\.html?$/i.test(q) && stem(q) === stem(p)));
+}
+function renderMade(cs, ended) {
+	const files = madeFiles(cs, cs.view.turnTools);
+	if (!ended) cs.view.turnTools = [];
+	if (!files.length || spaceOf(cs.info) === "canvas") return;
+	const rel = (p) => p.slice(cs.info.cwd.length).replace(/^[\\/]/, "");
+	cs.el.append(
+		h(
+			"div",
+			{ class: "made" },
+			...files.slice(-4).map((p) => h("div", { class: "made-row" }, icon(/pptx$/i.test(p) ? "slides" : /html?$|svg$/i.test(p) ? "globe" : "file"), h("button", { class: "made-name", title: `${p}\nClick to look at it in the side panel`, onclick: () => (/html?$|svg$/i.test(p) ? canvas.open(cs, p) : openDoc(p, 1)) }, rel(p)), h("button", { class: "btn", title: "A large preview with the chat beside it: click on things to say what should change", onclick: () => canvas.open(cs, p) }, "Open in canvas"))),
+		),
+	);
+}
+
 // ----- changed-files card (end of turn) -----
 function renderChanges(cs) {
 	const changes = [];
@@ -704,6 +750,7 @@ function answerLabel(ev) {
 function applyEvent(cs, ev, live) {
 	switch (ev.kind) {
 		case "user":
+			renderMade(cs);
 			if (cs.held?.length && !ev.auto) {
 				cs.held = [];
 				if (cs.id === S.active) renderQueue();
@@ -752,7 +799,9 @@ function applyEvent(cs, ev, live) {
 					t.data.text ||= "Cancelled";
 					renderTool(t);
 				}
+			renderMade(cs, true);
 			renderChanges(cs);
+			if (live) canvas.turnEnded(cs);
 			// Plan mode: a finished turn is a plan to approve.
 			if (cs.info.planMode && ev.stopReason === "end_turn" && last) cs.planReady = true;
 			if (last && ev.stopReason === "end_turn") {
@@ -801,6 +850,7 @@ function applyUpdate(cs, u, live) {
 				else cs.view.userBubble.append(text);
 			} else {
 				const pic = u.content?.type === "image" && u.content.data ? u.content : null;
+				renderMade(cs);
 				addUserBubble(cs, pic ? "" : text, { messageId: u.messageId, pics: pic ? [pic] : undefined });
 				cs.view.turnTools = [];
 			}
@@ -816,7 +866,7 @@ function applyUpdate(cs, u, live) {
 			const t = toolCard(cs, u.toolCallId);
 			mergeTool(t, u, false);
 			renderTool(t);
-			if (live && cs.id === S.active && /browser_(navigate|screenshot|click|type|press|scroll|read|console|evaluate)/.test(`${t.data.title} ${JSON.stringify(t.data.rawInput || {})}`)) openPanel("browser");
+			if (live && cs.id === S.active && !canvas.active() && /browser_(navigate|screenshot|click|type|press|scroll|read|console|evaluate)/.test(`${t.data.title} ${JSON.stringify(t.data.rawInput || {})}`)) openPanel("browser");
 			break;
 		}
 		case "tool_call_update": {
@@ -837,6 +887,7 @@ function rebuild(cs, log) {
 	for (const ev of log) applyEvent(cs, ev, false);
 	for (const p of cs.info.pending || []) renderPending(cs, p, false);
 	if (cs.info.busy) cs.view.turnPending = true;
+	else renderMade(cs);
 	for (const seg of cs.el.querySelectorAll(".cursor")) seg.classList.remove("cursor");
 	cs.view.seg?.render?.();
 }
@@ -884,6 +935,7 @@ function renderAll() {
 	renderComposer();
 	renderUnderbar();
 	renderBanner();
+	canvas.render();
 }
 
 function dotClass(cs) {
@@ -915,10 +967,10 @@ function renderSidebar() {
 	const list = $("#sideList");
 	const items = sidebarItems();
 	list.replaceChildren();
-	if (S.space === "work") {
+	if (S.space !== "code") {
 		list.append(h("div", { class: "side-label" }, "Recents"));
 		for (const it of items.slice(0, 80)) list.append(sessionRow(it));
-		if (!items.length) list.append(h("div", { class: "empty-side" }, "No chats yet"));
+		if (!items.length) list.append(h("div", { class: "empty-side" }, S.space === "canvas" ? "Nothing made yet" : "No chats yet"));
 	} else {
 		const groups = new Map();
 		for (const p of S.config?.recentProjects || []) groups.set(p.toLowerCase(), { cwd: p, items: [] });
@@ -1018,6 +1070,7 @@ function greeting() {
 function renderHero() {
 	if (activeCs()) return;
 	const work = S.space === "work";
+	if (S.space === "canvas") return renderCanvasStart();
 	$("#heroTitle").textContent = work ? greeting() : "What are we building?";
 	const a = S.agents.get(S.config?.defaultAgent);
 	$("#heroSub").textContent = a?.status === "missing" ? a.error : work ? "Chat with web search and your connectors. Your files stay untouched." : S.draftCwd ? `New session in ${S.draftCwd}` : "Pick a project folder below, then describe the task.";
@@ -1038,6 +1091,23 @@ function renderHero() {
 		...chips.map(([ic, label, text]) =>
 			h("button", { onclick: () => (($("#input").value = text), autosize(), $("#input").focus(), $("#input").setSelectionRange(text.length, text.length)) }, icon(ic), label),
 		),
+	);
+}
+// Canvas without a project: what do you want to make?
+function renderCanvasStart() {
+	$("#heroTitle").textContent = "What do you want to make?";
+	const a = S.agents.get(S.config?.defaultAgent);
+	const kind = CANVAS_KINDS.find((k) => k.id === S.canvasKind);
+	$("#heroSub").textContent = a?.status === "missing" ? a.error : "You see it grow next to the chat. Click on anything to say what should change.";
+	$("#chips").replaceChildren(
+		h(
+			"div",
+			{ class: "cv-kinds", role: "radiogroup", "aria-label": "What to make" },
+			...CANVAS_KINDS.map((k) =>
+				h("button", { class: `cv-kind${k === kind ? " on" : ""}`, role: "radio", "aria-checked": String(k === kind), onclick: () => ((S.canvasKind = k.id), renderHero(), renderComposer(), $("#input").focus()) }, icon(k.icon), h("b", {}, k.name), h("small", {}, k.sub)),
+			),
+		),
+		h("button", { class: "cv-sample", title: "Put this into the message box", onclick: () => (($("#input").value = kind.sample), autosize(), renderComposer(), $("#input").focus()) }, `Try: ${kind.sample}`),
 	);
 }
 function renderPlan() {
@@ -1065,7 +1135,7 @@ function selectOptions(opt) {
 const optById = (cs, pred) => (cs ? cs.info.configOptions || [] : draftOptions()).find(pred);
 // Before the first message there is no session yet: the composer shows the options a new session
 // had last time (cached per space) and keeps your picks until the session is created.
-const draftCfg = { code: {}, work: {} };
+const draftCfg = { code: {}, work: {}, canvas: {} };
 // Vibe's slash commands (built-ins and skills) arrive with a session; the last list is remembered
 // per space so the / menu works before the first message too.
 function cacheAgentCommands(space, commands) {
@@ -1159,7 +1229,7 @@ function renderComposer() {
 	const cs = activeCs();
 	const a = cs ? agentOf(cs) : S.agents.get(S.config?.defaultAgent);
 	const busy = cs?.info.busy;
-	const empty = !$("#input").value.trim() && !(cs?.attachments.length);
+	const empty = !$("#input").value.trim() && !cs?.attachments.length && !cs?.comments?.length;
 	const sb = $("#sendBtn");
 	sb.replaceChildren(icon(busy && empty ? "stop" : "arrow-up"));
 	sb.classList.toggle("stop", !!busy && empty);
@@ -1168,11 +1238,11 @@ function renderComposer() {
 	$("#hint").textContent = cs && a?.status !== "ready" && a?.status !== "starting" ? "agent not running" : busy ? (cs.info.pending?.length ? "Waiting for you" : standbyText(cs) || "Working… Esc to stop") : "";
 	$("#hint").classList.toggle("standby", !!(busy && !cs.info.pending?.length && standbyText(cs)));
 	$("#hint").title = $("#hint").textContent.length > 60 ? $("#hint").textContent : "";
-	$("#input").placeholder = cs ? (busy ? "Message the agent while it works…" : cs.shellContext?.length ? "Reply… (shell output is attached)" : "Reply…") : S.space === "work" ? "How can I help you today?" : "Describe a task, or type / for commands";
+	$("#input").placeholder = cs ? (busy ? "Message the agent while it works…" : cs.shellContext?.length ? "Reply… (shell output is attached)" : "Reply…") : S.space === "work" ? "How can I help you today?" : S.space === "canvas" ? CANVAS_KINDS.find((k) => k.id === S.canvasKind).hint : "Describe a task, or type / for commands";
 	const mode = modeOption(cs);
 	const mb = $("#modeBtn");
-	const planning = S.space === "code" && inPlanMode(cs);
-	if (S.space === "code") {
+	const planning = hasProject(S.space) && inPlanMode(cs);
+	if (hasProject(S.space)) {
 		const cur = mode?.options.find((o) => o.id === mode.current);
 		mb.classList.remove("hidden");
 		mb.className = `chip m-${planning ? "plan" : mode?.current || "none"}`;
@@ -1206,7 +1276,7 @@ function renderQueue() {
 function renderUnderbar() {
 	const cs = activeCs();
 	const fb = $("#folderBtn");
-	const work = S.space === "work";
+	const work = S.space !== "code"; // no folder to choose
 	fb.classList.toggle("hidden", work);
 	const cwd = cs ? cs.info.cwd : S.draftCwd;
 	fb.replaceChildren(icon("folder"), h("span", {}, cwd ? basename(cwd) : "Choose folder"), cs ? null : icon("chev-down"));
@@ -1268,6 +1338,7 @@ function renderAttachments() {
 	const list = cs ? cs.attachments : S.pendingAttachments || [];
 	const drop = (i) => (list.splice(i, 1), renderAttachments(), renderComposer());
 	$("#attachments").replaceChildren(
+		...canvas.chips(cs),
 		...list.map((a, i) =>
 			a.kind === "file"
 				? h("div", { class: `att att-file${a.busy ? " busy" : ""}`, title: a.note || a.name }, icon("file"), h("span", { class: "nm" }, a.name), h("small", {}, a.busy ? "reading…" : a.text === null ? "link only" : fmtSize(a.size)), h("button", { onclick: () => drop(i) }, "✕"))
@@ -1350,6 +1421,7 @@ function topMenu(anchor) {
 			cs ? pi("Rename…", () => renameSession(cs), { icon: "file" }) : null,
 			cs ? pi("Export as Markdown", () => exportSession(cs), { icon: "arrow-right" }) : null,
 			cs ? pi("Copy session ID", () => navigator.clipboard.writeText(cs.id).then(() => toast("Session ID copied")), { icon: "copy" }) : null,
+			cs && spaceOf(cs.info) !== "canvas" ? pi(cs.info.canvas ? "Back to chat" : "Open in canvas", () => (cs.info.canvas ? canvas.close(cs) : canvas.open(cs)), { icon: "monitor" }) : null,
 			pi("Settings", () => showSettings(), { icon: "gear", right: h("kbd", {}, "Ctrl ,") }),
 			pi("Agent logs", () => toggleLogs(true), { icon: "terminal" }),
 			pi("Restart agent", () => restartAgent(currentAgentId()), { icon: "refresh" }),
@@ -1418,7 +1490,7 @@ function plusMenu(anchor) {
 		anchor,
 		() => [
 			pi(imgOk ? "Add files or images" : "Add files", () => $("#fileInput").click(), { icon: "image", sub: "Text, code, PDF, Word, Excel, PowerPoint…" }),
-			S.space === "code" ? pi("Mention a file", () => insertAtCursor("@"), { icon: "at", sub: "Type @ in the message" }) : null,
+			hasProject(S.space) ? pi("Mention a file", () => insertAtCursor("@"), { icon: "at", sub: "Type @ in the message" }) : null,
 			pi("Commands", () => insertAtCursor("/"), { icon: "slash", sub: "Type / at the start of a message" }),
 			h("hr"),
 			pi("Connectors", () => showConnectors(), { icon: "plug", sub: "Le Chat, mail, docs… as tools for the agent" }),
@@ -1449,7 +1521,7 @@ function contextMenu(anchor) {
 				kv("Speed", m.tokensPerSecond ? `${Math.round(m.tokensPerSecond)} tok/s` : null),
 				h("hr"),
 				h("div", { class: "ph" }, "Environment"),
-				kv("Space", spaceOf(cs.info) === "work" ? "Work (chat)" : "Code"),
+				kv("Space", { work: "Work (chat)", canvas: "Canvas" }[spaceOf(cs.info)] || "Code"),
 				kv("Folder", cs.info.cwd),
 				kv("Agent", `${a?.agentInfo?.title || a?.name || cs.info.agent}${a?.agentInfo?.version ? ` v${a.agentInfo.version}` : ""}`),
 				h("div", { class: "muted", style: "padding:4px 10px 6px;font-size:12px" }, "Vibe compacts the conversation automatically when the context fills up."),
@@ -1476,9 +1548,10 @@ async function createSession(opts) {
 	const body = { agent: opts.agent || S.config.defaultAgent, space: opts.space || S.space };
 	if (body.space === "code") body.cwd = opts.cwd;
 	if (body.space === "code" && S.draftDirs.length) body.dirs = S.draftDirs.filter((d) => !samePath(d, opts.cwd));
+	if (body.space === "canvas") Object.assign(body, { kind: S.canvasKind, name: opts.name });
 	if (Object.keys(draftCfg[body.space]).length) body.config = { ...draftCfg[body.space] };
-	if (body.space === "code" && draftPlan) body.plan = true;
-	if (body.space === "code" && draftOrch !== null) body.orchestrator = draftOrch;
+	if (hasProject(body.space) && draftPlan) body.plan = true;
+	if (hasProject(body.space) && draftOrch !== null) body.orchestrator = draftOrch;
 	const r = await api("POST", "/api/sessions", body);
 	if (body.dirs) S.draftDirs = [];
 	draftCfg[body.space] = {};
@@ -1536,6 +1609,7 @@ function dropSession(id) {
 	const cs = S.sessions.get(id);
 	if (!cs) return;
 	cs.el.remove();
+	canvas.forget(id);
 	S.sessions.delete(id);
 	S.order = S.order.filter((x) => x !== id);
 	if (S.active === id) S.active = null;
@@ -1560,6 +1634,7 @@ async function refreshModels(quiet = true) {
 			// draft filters the agent option out itself).
 			cacheOptions("code", r.options, true);
 			cacheOptions("work", r.options, true);
+			cacheOptions("canvas", r.options, true);
 		}
 		if (r.models) modelCatalog = r.models;
 		renderAll();
@@ -1683,7 +1758,7 @@ async function setModeTo(cs, m, next) {
 async function cycleMode() {
 	const cs = activeCs();
 	const m = modeOption(cs);
-	if (S.space !== "code") return;
+	if (!hasProject(S.space)) return;
 	// The modes in order, then Plan, then back to the first mode.
 	if (!inPlanMode(cs) && (!m?.options.length || m.current === m.options[m.options.length - 1].id)) {
 		await setPlanMode(cs, true);
@@ -1712,7 +1787,7 @@ async function sendPrompt() {
 	let text = input.value.trim();
 	const pendingAtt = cs ? cs.attachments : S.pendingAttachments || [];
 	if (pendingAtt.some((x) => x.busy)) return toast("Still reading the attached files…");
-	if (!text && !pendingAtt.length) {
+	if (!text && !pendingAtt.length && !cs?.comments?.length) {
 		if (cs?.info.busy) cancelTurn();
 		return;
 	}
@@ -1742,7 +1817,7 @@ async function sendPrompt() {
 		}
 		try {
 			$("#sendBtn").disabled = true;
-			cs = await createSession({ space: S.space, cwd: S.draftCwd });
+			cs = await createSession({ space: S.space, cwd: S.draftCwd, name: text.split(/\s+/).slice(0, 6).join(" ") });
 		} catch (e) {
 			$("#sendBtn").disabled = false;
 			if (e.authRequired) return showSignIn(S.config.defaultAgent, () => sendPrompt());
@@ -1752,19 +1827,21 @@ async function sendPrompt() {
 		input.value = text;
 	}
 	// "!command": run it in the project folder; its output is attached to the next message.
-	if (/^!\S/.test(text) && spaceOf(cs.info) === "code") {
+	if (/^!\S/.test(text) && hasProject(spaceOf(cs.info))) {
 		input.value = "";
 		cs.draft = "";
 		autosize();
 		return runBang(cs, text.slice(1).trim());
 	}
-	const msg = { text, attachments: cs.attachments.splice(0) };
+	const notes = text.startsWith("/") ? { list: [], text: "" } : canvas.takeComments(cs);
+	if (notes.text) text = [text, notes.text].filter(Boolean).join("\n\n");
+	const msg = { text, attachments: cs.attachments.splice(0), comments: notes.list };
 	input.value = "";
 	cs.draft = "";
 	autosize();
 	askNotificationPermission();
 	const skillName = /^\/([a-z0-9][a-z0-9-]*)(\s|$)/.exec(text)?.[1];
-	if (skillName && spaceOf(cs.info) === "code" && cs.info.commands?.length && !cs.info.commands.some((c) => c.name === skillName) && diskSkills(cs.info.cwd).some((k) => k.name === skillName)) {
+	if (skillName && hasProject(spaceOf(cs.info)) && cs.info.commands?.length && !cs.info.commands.some((c) => c.name === skillName) && diskSkills(cs.info.cwd).some((k) => k.name === skillName)) {
 		toast(`Loading new skills with /reload first`);
 		cs.queue.unshift(msg);
 		if (cs.info.busy || cs.view.turnPending) cs.queue.unshift({ text: "/reload", attachments: [] });
@@ -1774,7 +1851,7 @@ async function sendPrompt() {
 	}
 	if (cs.info.busy || cs.view.turnPending) {
 		// Plain text goes to the agent mid-turn (at its next step) where the agent supports it; the rest waits for the turn to end.
-		if (!msg.attachments.length && text.trim() && !text.startsWith("/") && !text.startsWith("!") && cs.info.busy) {
+		if (!msg.attachments.length && !msg.comments.length && text.trim() && !text.startsWith("/") && !text.startsWith("!") && cs.info.busy) {
 			try {
 				await api("POST", `/api/sessions/${encodeURIComponent(cs.id)}/inbox`, { text });
 				(cs.held ||= []).push(text);
@@ -1796,7 +1873,7 @@ async function deliver(cs, msg) {
 	}
 	if (msg.text) blocks.push({ type: "text", text: msg.text });
 	// @path mentions become resource links the agent can read itself.
-	if (spaceOf(cs.info) === "code")
+	if (hasProject(spaceOf(cs.info)))
 		for (const m of msg.text.matchAll(/(^|\s)@([^\s@]+)/g)) {
 			const rel = m[2].replace(/[.,;:!?)]+$/, "");
 			blocks.push({ type: "resource_link", uri: fileUri(joinPath(cs.info.cwd, rel)), name: rel });
@@ -1806,7 +1883,7 @@ async function deliver(cs, msg) {
 	cs.view.turnPending = true;
 	if (cs.id === S.active) followNewest();
 	try {
-		await api("POST", `/api/sessions/${sid(cs)}/prompt`, { prompt: blocks, text: msg.text, files });
+		await api("POST", `/api/sessions/${sid(cs)}/prompt`, { prompt: blocks, text: msg.text, files, comments: msg.comments });
 	} catch (e) {
 		cs.view.turnPending = false;
 		toast(e.message, "error");
@@ -1855,6 +1932,7 @@ const LOCAL_COMMANDS = [
 	{ name: "terminal", description: "Open the terminal panel" },
 	{ name: "files", description: "Open the files panel" },
 	{ name: "browser", description: "Open the browser panel" },
+	{ name: "canvas", description: "Open this chat in the canvas: large preview, comments, versions" },
 	{ name: "connectors", description: "Manage connectors" },
 	{ name: "help", description: "Keyboard shortcuts and commands" },
 ];
@@ -1863,12 +1941,14 @@ function handleLocalCommand(cs, text) {
 	const arg = rest.join(" ").trim();
 	const section = { settings: "general", config: "general", memory: "memory", instructions: "instructions", permissions: "permissions", hooks: "hooks", skills: "skills", agents: "agents", "mcp-servers": "mcp" }[cmd];
 	if (section) return showSettings(section), true;
-	if (cmd === "plan" && S.space === "code") return setPlanMode(cs, !inPlanMode(cs)).then(() => toast(inPlanMode(cs) ? "Plan mode on" : "Plan mode off")), true;
+	if (cmd === "plan" && hasProject(S.space)) return setPlanMode(cs, !inPlanMode(cs)).then(() => toast(inPlanMode(cs) ? "Plan mode on" : "Plan mode off")), true;
 	if (cmd === "help") return showHelp(), true;
 	if (cmd === "connectors") return showConnectors(), true;
 	if (cmd === "terminal" || cmd === "files" || cmd === "browser") return openPanel(cmd), true;
+	if (!cs && cmd === "canvas") return setSpace("canvas"), newSession(), true;
 	if (!cs) return cmd === "new" || cmd === "clear";
 	if (cmd === "new" || cmd === "clear") return newSession(spaceOf(cs.info) === "code" ? cs.info.cwd : null), true;
+	if (cmd === "canvas") return canvas.open(cs), true;
 	if (cmd === "close") return closeSession(cs.id), true;
 	if (cmd === "search") return showSearch(rest.join(" ")), true;
 	if (cmd === "find") return setTimeout(() => openFind(rest.join(" ") || undefined)), true;
@@ -1895,7 +1975,7 @@ function updateSuggest() {
 		const q = slash[1].toLowerCase();
 		const seen = new Set();
 		const agentCmds = cs?.info.commands?.length ? cs.info.commands : cachedAgentCommands(cs ? spaceOf(cs.info) : S.space);
-		const skills = (cs ? spaceOf(cs.info) : S.space) === "code" ? diskSkills(cs?.info.cwd || S.draftCwd) : [];
+		const skills = (cs ? spaceOf(cs.info) : S.space) !== "work" ? diskSkills(cs?.info.cwd || S.draftCwd) : [];
 		const cmds = [
 			...LOCAL_COMMANDS,
 			...(S.commands || []).map((c) => ({ name: c.name, description: c.description || "Custom command" })),
@@ -1904,7 +1984,7 @@ function updateSuggest() {
 			...skills.map((k) => ({ name: k.name, description: cs && !agentCmds.some((c) => c.name === k.name) ? `New skill, loads with /reload first · ${k.description}` : k.description || "Skill" })),
 		].filter((c) => !seen.has(c.name) && seen.add(c.name));
 		showSuggest("cmd", 0, cmds.filter((c) => c.name.toLowerCase().includes(q)).map((c) => ({ key: `/${c.name}`, desc: c.description || "", insert: `/${c.name} ` })));
-	} else if (at && S.space === "code" && (cs?.info.cwd || S.draftCwd)) {
+	} else if (at && hasProject(S.space) && (cs?.info.cwd || (S.space === "code" && S.draftCwd))) {
 		const q = at[2];
 		const start = pos - q.length - 1;
 		const cwd = cs?.info.cwd || S.draftCwd;
@@ -2017,13 +2097,14 @@ $("#logsNav").addEventListener("click", () => toggleLogs($("#logs").classList.co
 $("#closeLogs").addEventListener("click", () => toggleLogs(false));
 $("#themeBtn").addEventListener("click", () => toggleTheme());
 $("#collapseBtn").addEventListener("click", () => ($("#app").classList.add("collapsed"), renderTop()));
-$("#expandBtn").addEventListener("click", () => ($("#app").classList.remove("collapsed"), renderTop()));
+$("#expandBtn").addEventListener("click", () => (canvas.userUnfolded(), $("#app").classList.remove("collapsed"), renderTop()));
 function toggleTheme() {
 	const light = !document.documentElement.classList.contains("light");
 	document.documentElement.classList.toggle("light", light);
 	localStorage.setItem("giverny.theme", light ? "light" : "dark");
 	DESKTOP?.setTheme(light ? "light" : "dark");
 	saveSettings({ theme: light ? "light" : "dark" });
+	canvas.render(); // an open PDF follows
 }
 if (localStorage.getItem("giverny.theme") === "light") document.documentElement.classList.add("light");
 
@@ -2255,7 +2336,7 @@ function showSearch(start = "") {
 		await openHistory(row.it);
 		if (row.hit && S.active === row.it.sessionId) openFind(found.q, row.hit.back);
 	};
-	const where = (it) => (spaceOf(it) === "work" ? "Work" : basename(it.cwd));
+	const where = (it) => (spaceOf(it) === "work" ? "Work" : spaceOf(it) === "canvas" ? "Canvas" : basename(it.cwd));
 	const draw = () => {
 		const q = input.value.trim().toLowerCase();
 		const known = all();
@@ -2587,10 +2668,12 @@ function openPanel(tab, arg) {
 	if (tab === "files" && arg) P.viewing = arg;
 	localStorage.setItem("acp-panel-tab", P.tab);
 	$("#panel").classList.remove("hidden");
+	$("#app").classList.toggle("panel-over", canvas.active()); // in the canvas the panel takes the preview's place until it is closed
 	renderPanel();
 }
 function closePanel() {
 	P.open = false;
+	$("#app").classList.remove("panel-over");
 	$("#panel").classList.add("hidden");
 	stopStream();
 }
@@ -2612,9 +2695,9 @@ function panelSessionChanged() {
 }
 // The Files panel and terminal show one folder at a time: the main one or an extra one (P.root).
 function panelRoots() {
-	if (S.space !== "code") return [];
+	if (!hasProject(S.space)) return [];
 	const cs = activeCs();
-	const main = cs?.info.cwd || S.draftCwd;
+	const main = cs?.info.cwd || (S.space === "code" ? S.draftCwd : null);
 	return main ? [main, ...(cs ? cs.info.dirs || [] : S.draftDirs)] : [];
 }
 const panelCwd = () => {
@@ -3190,7 +3273,7 @@ function mcpInstallForm(body, s, back, runtimesP) {
 		cb.addEventListener("change", () => (cb.checked ? spaces.add(k) : spaces.delete(k)));
 		return h("label", { class: "chk" }, cb, label);
 	};
-	const useIn = h("div", { class: "set-inline" }, h("span", { class: "muted" }, "Use in"), sp("code", "Code"), sp("work", "Work"));
+	const useIn = h("div", { class: "set-inline" }, h("span", { class: "muted" }, "Use in"), sp("code", "Code and Canvas"), sp("work", "Work"));
 	const addBtn = h("button", { class: "btn primary", onclick: () => add() }, "Add server");
 	const syncButtons = () => {
 		addBtn.textContent = oauth ? "Add and sign in" : "Add server";
@@ -3327,7 +3410,7 @@ const SETTINGS_RENDER = {
 			...setHead("General"),
 			setRow("Theme", null, selectCtl(st.theme || "dark", [["dark", "Dark"], ["light", "Light"], ["system", "Match system"]], (v) => saveSettings({ theme: v }))),
 			setRow("Send messages with", "The other key combination inserts a new line.", selectCtl(st.sendKey || "enter", [["enter", "Enter"], ["ctrl-enter", "Ctrl+Enter"]], (v) => saveSettings({ sendKey: v }))),
-			setRow("Start in", "Which space opens first.", selectCtl(st.defaultSpace || "code", [["code", "Code"], ["work", "Work"]], (v) => saveSettings({ defaultSpace: v }))),
+			setRow("Start in", "Which space opens first.", selectCtl(st.defaultSpace || "code", [["code", "Code"], ["work", "Work"], ["canvas", "Canvas"]], (v) => saveSettings({ defaultSpace: v }))),
 			setRow("Desktop notifications", "When a turn finishes or the agent needs approval while this window is in the background.", toggleCtl(st.notifications !== false, (v) => (v && askNotificationPermission(), saveSettings({ notifications: v })))),
 			setRow("Sound when done", "A short chime when a turn finishes.", toggleCtl(!!st.sound, (v) => (v && chime(), saveSettings({ sound: v })))),
 			setRow("Ask when unsure", "Tell the agent, at the start of each new session, to ask you a multiple-choice question before ambiguous or risky decisions instead of guessing.", toggleCtl(st.askWhenUnsure !== false, (v) => saveSettings({ askWhenUnsure: v }))),
@@ -4398,7 +4481,7 @@ const SETTINGS_RENDER = {
 						cb.addEventListener("change", () => (cb.checked ? spaces.add(k) : spaces.delete(k), (m.spaces = [...spaces])));
 						return h("label", { class: "chk" }, cb, label);
 					};
-					parts.push(h("div", { class: "set-inline" }, h("span", { class: "muted" }, "Use in"), sp("code", "Code"), sp("work", "Work")));
+					parts.push(h("div", { class: "set-inline" }, h("span", { class: "muted" }, "Use in"), sp("code", "Code and Canvas"), sp("work", "Work")));
 					return h("div", { class: "set-form" }, ...parts);
 				}),
 			);
@@ -4540,7 +4623,7 @@ const SETTINGS_RENDER = {
 			S.settingsMeta?.browserAvailable ? null : h("div", { class: "note warn" }, "No Edge, Chrome or Brave was found, so the agent has no browser and document tools. Install one, or set browserPath in config.json."),
 			setRow("In Code sessions", null, toggleCtl(st.browser?.code !== false, (v) => saveSettings({ browser: { code: v } }))),
 			setRow("In Work sessions", null, toggleCtl(!!st.browser?.work, (v) => saveSettings({ browser: { work: v } }))),
-			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), save figures from them as images (find_figures, crop_figures), and make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
+			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), save figures from them as images (find_figures, crop_figures), make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps), and make PowerPoint and Word files (make_slides, make_document). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
 			h("p", { class: "set-p" }, "Applies to sessions opened after the change. The browser keeps its own profile in ~/.giverny/browser-profile."),
 			h("div", { class: "set-actions" }, h("button", { class: "btn", onclick: () => (closeModal(), openPanel("browser")) }, "Open browser tab")),
 		];
@@ -4964,7 +5047,7 @@ async function rewindTo(cs, b) {
 		const r = await api("POST", `/api/sessions/${sid(cs)}/rewind`, { messageId, restoreFiles: choice === "all" });
 		const content = r?.messageContent || preview?.messageContent;
 		const text = (Array.isArray(content) ? content : content ? [content] : [])
-			.filter((c) => c?.type === "text" && !c.text.startsWith("Output of shell commands I ran") && !/^\[Session guidance from [\w ]+ settings\]/.test(c.text))
+			.filter((c) => c?.type === "text" && !c.text.startsWith("Output of shell commands I ran") && !/^\[(Session guidance from [\w ]+|From the [\w ]+ canvas)\]/.test(c.text))
 			.map((c) => c.text)
 			.join("\n");
 		$("#input").value = text || fallback;
@@ -5106,6 +5189,9 @@ function drawDesktopBar() {
 	bar.replaceChildren(h("span", { class: "desk-dot" }), h("span", {}, `Agent is using ${st.target?.app || "your desktop"}`), h("button", { class: "btn danger-btn", onclick: desktopStop }, DESKTOP ? "Stop (Ctrl+Alt+Esc)" : "Stop"));
 }
 
+// ---------------- canvas ----------------
+const canvas = setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath });
+
 // ---------------- server events ----------------
 function connect() {
 	const es = new EventSource("/api/events");
@@ -5199,10 +5285,14 @@ function connect() {
 				// One it made comes to the front; one it only reads does not take over from the browser tab.
 				// A document that is already open stays (the viewer redraws it by itself) and moves to the page.
 				const frame = P.open && P.tab === "files" ? document.querySelector("#panelFiles iframe.doc-frame") : null;
+				if (canvas.active()) break; // the canvas shows what the agent makes
 				if (frame?.dataset.file === msg.file) frame.contentWindow.postMessage({ docPage: msg.page }, location.origin);
 				else if (msg.made || !P.open || P.tab !== "browser") openDoc(msg.file, msg.page);
 				break;
 			}
+			case "canvas":
+				canvas.onEvent(msg);
+				break;
 			case "shell":
 				onShellEvent(msg.data);
 				break;
@@ -5219,7 +5309,7 @@ function connect() {
 (async function main() {
 	S.config = await api("GET", "/api/config");
 	await loadSettings();
-	if (!localStorage.getItem("acp-space") && S.settings?.defaultSpace) S.space = S.settings.defaultSpace === "work" ? "work" : "code";
+	if (!localStorage.getItem("acp-space") && S.settings?.defaultSpace) S.space = ["work", "canvas"].includes(S.settings.defaultSpace) ? S.settings.defaultSpace : "code";
 	for (const a of S.config.agents) S.agents.set(a.id, a);
 	S.draftCwd = S.config.recentProjects?.[0] || null;
 	renderAll();

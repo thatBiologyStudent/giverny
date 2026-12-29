@@ -6,6 +6,8 @@ import path from "node:path";
 import { ATTACH_DIR, OFFICE_EXT, canConvert, capturePage, documentText, extOf } from "./docs.js";
 import { cropFigures, figuresText, findFigures } from "./figures.js";
 import { findAttachment } from "./legacy.js";
+import { DOCUMENT_HOWTO, SLIDES_HOWTO } from "./canvas-sessions.js";
+import { DOC_SIZES, createDocument, createSlides } from "./office.js";
 import { PDF_SIZES, createPdf } from "./pdf.js";
 import { ANCHORS, EDIT_OPS, editPdf, pdfInfo } from "./pdf-edit.js";
 import { PUBMED_TOOLS, readPubmed, searchPubmed } from "./pubmed.js";
@@ -170,6 +172,65 @@ const DOC_TOOLS = [
 		annotations: { readOnlyHint: false, destructiveHint: true },
 	},
 	{
+		name: "make_slides",
+		description:
+			"Make a PowerPoint file (.pptx) with real, editable text, tables and charts, from slides you design as HTML. Built in: no python-pptx or other library. Write the HTML file with your file tools and pass it as source; without file tools, pass content. To change the slides later, change the HTML and call this again. For slides as a PDF, give the same source to create_pdf with page_size slides.\n" +
+			SLIDES_HOWTO +
+			"\nReturns pictures of the slides and a list of what runs over an edge or is too small: fix that and make it again.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				source: { type: "string", description: "The HTML file with the slides" },
+				content: { type: "string", description: "The HTML, instead of source. It is kept next to the output, so it can be changed later." },
+				output: { type: "string", description: "Path of the .pptx. Default: next to source, with the same name." },
+			},
+		},
+		annotations: { readOnlyHint: false, destructiveHint: true },
+	},
+	{
+		name: "make_document",
+		description:
+			"Make a Word file (.docx) with real headings, lists, tables, footnotes and figures, from HTML or Markdown. Built in: no python-docx or pandoc. Write the source file with your file tools and pass it as source; without file tools, pass content. To change the document later, change the source and call this again.\n" +
+			DOCUMENT_HOWTO +
+			"\nReturns pictures of the first pages: check them.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				source: { type: "string", description: "Source file: .html or .md" },
+				content: { type: "string", description: "The text, instead of source. It is kept next to the output, so it can be changed later." },
+				format: { type: "string", enum: ["markdown", "html"], description: "What content is written in" },
+				output: { type: "string", description: "Path of the .docx. Default: next to source, with the same name." },
+				title: { type: "string", description: "Markdown: the document's title" },
+				page_size: { type: "string", enum: DOC_SIZES, description: "Default a4" },
+				landscape: { type: "boolean" },
+				margin_mm: { type: "number", description: "Default 22" },
+				page_numbers: { type: "boolean", description: "Page numbers at the bottom. Default true." },
+			},
+		},
+		annotations: { readOnlyHint: false, destructiveHint: true },
+	},
+	{
+		name: "show_page",
+		description:
+			"Look at a web page, slides or a document of the project (.html, .md, .svg) as the user sees it, or at the running app. Returns pictures and any script errors, and shows it to the user when they have the canvas open. Use it to check your work after every larger change. width 390 shows it as on a phone.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				path: { type: "string", description: "A file such as index.html, or a path of the running app such as /settings. Default: the app, or the newest page." },
+				width: { type: "number", description: "Window width in pixels. Default 1280." },
+				slide: { type: "number", description: "Slides: start with this one (16 per call)" },
+			},
+		},
+		annotations: { readOnlyHint: true },
+	},
+	{
+		name: "start_app",
+		description:
+			'Start the web app of this project and wait until it answers: runs the "dev" or "start" script of package.json (installs missing packages first), or the command in canvas.json ({"command": "..."}). It gets a free port in the PORT environment variable. The user can stop and start it with a button. Returns its address and output; look at it with show_page. Plain HTML pages need no start.',
+		inputSchema: { type: "object", properties: { restart: { type: "boolean", description: "Stop it first when it runs already, for example after you changed server code" } } },
+		annotations: { readOnlyHint: false, destructiveHint: true },
+	},
+	{
 		name: "pdf_info",
 		description: "Facts about a PDF: page count, page sizes in points, title, and every form field with its name, type, value and options. Use it before edit_pdf.",
 		inputSchema: { type: "object", properties: { path: { type: "string", description: "PDF, absolute or relative to the project folder" } }, required: ["path"] },
@@ -286,13 +347,15 @@ const DOC_TOOLS = [
 	},
 	...PUBMED_TOOLS,
 ];
+// A chat in the Work space has no project: nothing to run there.
+const docTools = (ctx) => (ctx.canvas && !ctx.noApps ? DOC_TOOLS : DOC_TOOLS.filter((t) => t.name !== "start_app" && (ctx.canvas || t.name !== "show_page")));
 const MAX_VIEW = 8; // pages a call: Vibe passes on about 8 pictures a message
 const DOC_EXT = new Set(["pdf", "docx", "doc", "docm", "odt", "rtf", "xlsx", "xls", "xlsm", "ods", "csv", "pptx", "ppt", "pptm", "odp", "png", "jpg", "jpeg", "gif", "webp", "svg"]);
 let onView = null; // index.js shows the document in the side panel
 export const setDocViewListener = (fn) => (onView = fn);
 
 async function callDocTool(browser, name, a, ctx) {
-	if (!DOC_TOOLS.some((t) => t.name === name)) throw Object.assign(new Error(`Unknown tool ${name}`), { rpc: -32602 });
+	if (!docTools(ctx).some((t) => t.name === name)) throw Object.assign(new Error(`Unknown tool ${name}`), { rpc: -32602 });
 	const readPages = (file) => documentText(browser, `http://127.0.0.1:${ctx.port}/viewer.html?file=${encodeURIComponent(file)}&text=1`);
 	if (name === "check_references") return text(await checkReferences(a, { cwd: ctx.cwd, readText: async (file) => (await readPages(file)).pages.join("\n") }));
 	if (name === "search_pubmed") return text(await searchPubmed(a));
@@ -301,6 +364,28 @@ async function callDocTool(browser, name, a, ctx) {
 	if (name === "create_pdf") {
 		const made = await createPdf(browser, a, ctx.cwd);
 		return showResult(browser, ctx, "Made", made);
+	}
+	if (name === "make_slides") {
+		const r = await createSlides(browser, a, ctx.cwd);
+		onView?.(r.file, 1, true);
+		const lines = [`Made ${r.file} (${r.count} slide${r.count === 1 ? "" : "s"}, ${kbOf(r.file)} KB) from ${r.source}.`, ...r.notes.map((n) => `- ${n}`)];
+		if (r.count > 16) lines.push("Shown: the first 16 slides. Look at the others with show_page, or make them again after changes.");
+		return { content: [...text(lines.join("\n")).content, ...r.views.flatMap((v) => slidePicture(v, r.count))] };
+	}
+	if (name === "make_document") {
+		const r = await createDocument(browser, a, ctx.cwd);
+		const made = await showResult(browser, ctx, "Made", { file: r.file, notes: [`Its source is ${r.source}.`, ...r.notes], first: 4 });
+		return made;
+	}
+	if (name === "show_page") {
+		const r = await ctx.canvas.show(ctx.cwd, a);
+		const lines = [r.slides ? `${r.name}: ${r.slides} slides.` : `${r.name}, ${r.height} px tall.${r.height > 6400 ? " Shown: the top 6400 px." : ""}`];
+		if (r.errors.length) lines.push("Errors on the page:", ...r.errors.map((e) => `- ${e}`));
+		return { content: [...text(lines.join("\n")).content, ...r.views.flatMap((v) => (r.slides ? slidePicture(v, r.slides) : [{ type: "image", data: v.data, mimeType: "image/jpeg" }]))] };
+	}
+	if (name === "start_app") {
+		const { p, already } = await ctx.canvas.start(ctx.cwd, !!a.restart);
+		return text(`The app ${already ? "is already running" : "runs"} at http://localhost:${p.app.port} (${p.app.command}).\n\n${p.app.log.slice(-1500)}`);
 	}
 	if (name === "edit_pdf") return showResult(browser, ctx, "Wrote", await editPdf(browser, a, ctx));
 	const file = findAttachment(path.resolve(ctx.cwd || process.cwd(), String(a.path || "")), ATTACH_DIR);
@@ -356,16 +441,19 @@ async function pagePictures(browser, ctx, file, numbers) {
 	}
 	return { content, pages: info.pages, unit: info.unit || "page", last: info.last };
 }
-// What create_pdf and edit_pdf answer: the file, and how its (changed) pages look.
-async function showResult(browser, ctx, verb, { file, notes, touched }) {
-	const { pages } = await pdfInfo(file).catch(() => ({ pages: MAX_VIEW }));
+const slidePicture = (v, n) => [{ type: "image", data: v.data, mimeType: "image/jpeg" }, { type: "text", text: `slide ${v.from}${v.to > v.from ? ` and ${v.to}` : ""} of ${n}` }];
+const kbOf = (file) => Math.max(1, Math.round(fs.statSync(file).size / 1024));
+// What create_pdf, edit_pdf and make_document answer: the file, and how its (changed) pages look.
+async function showResult(browser, ctx, verb, { file, notes, touched, first }) {
+	const { pages } = first ? { pages: first } : await pdfInfo(file).catch(() => ({ pages: MAX_VIEW }));
 	const all = touched?.length ? touched.filter((n) => n <= pages) : Array.from({ length: pages }, (_, i) => i + 1);
 	const shown = all.slice(0, MAX_VIEW);
 	const r = await pagePictures(browser, ctx, file, shown);
 	onView?.(file, shown[0], true);
-	const kb = Math.max(1, Math.round(fs.statSync(file).size / 1024));
+	const kb = kbOf(file);
 	const rest = all.slice(MAX_VIEW);
 	const lines = [`${verb} ${file} (${r.pages} page${r.pages === 1 ? "" : "s"}, ${kb} KB).`, ...notes];
+	if (first && r.pages > r.last) lines.push(`Shown: the first ${r.last} pages. Look at the others with view_document.`);
 	if (rest.length) lines.push(`Shown: the first ${shown.length} ${touched?.length ? "changed " : ""}pages. Not shown: ${rest.length} more, from page ${rest[0]}; look at them with view_document.`);
 	return { content: [...text(lines.join("\n")).content, ...r.content] };
 }
@@ -543,12 +631,12 @@ export async function handleMcp(browser, msg, ctx = {}) {
 			case "initialize":
 				if (ctx.computer) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-computer", version: "0.6.0" }, instructions: COMPUTER_INSTRUCTIONS });
 				if (ctx.memory) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-recall", version: "0.1.0" }, instructions: MEMORY_INSTRUCTIONS });
-				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
+				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. For PowerPoint slides use make_slides, for Word files make_document: you design them as HTML and they come out editable. Keep the source file next to the result. When the user just asks for a deck or a document, make it in one go with sensible choices, look at the pictures, fix what is wrong, and then name the file. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
 				return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-browser", version: "0.3.0" }, instructions: "A real browser the user can watch in their side panel. Use it to open and check web pages and local dev servers. Work from browser_snapshot: it lists the page text and every control with an id like [e12]; click and type by id, and read what changed in the reply. Take screenshots only to check how something looks. To check mobile or responsive layouts, switch it to a phone or tablet with browser_resize, take a screenshot, and switch back to desktop when done." });
 			case "ping":
 				return ok({});
 			case "tools/list":
-				return ok({ tools: ctx.computer ? COMPUTER_TOOLS : ctx.memory ? MEMORY_TOOLS : ctx.docs ? DOC_TOOLS : TOOLS });
+				return ok({ tools: ctx.computer ? COMPUTER_TOOLS : ctx.memory ? MEMORY_TOOLS : ctx.docs ? docTools(ctx) : TOOLS });
 			case "tools/call":
 				if (ctx.computer) return ok(await ctx.computer.run(params.name, params.arguments || {}));
 				try {

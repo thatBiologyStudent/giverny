@@ -13,6 +13,7 @@
   #bar button { font: inherit; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; }
   #bar button.on { background: var(--fg); color: var(--bar); border-color: var(--fg); }
   #bar .seg { display: inline-flex; }
+  #bar .seg[hidden] { display: none; }
   #bar .seg button:first-child { border-radius: 6px 0 0 6px; }
   #bar .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
   body.shot #bar { display: none; }
@@ -95,6 +96,7 @@ async function show() {
 		layout = mode;
 	}
 	const width = shot ? (pair ? 764 : 1000) : Math.min(980, document.documentElement.clientWidth - 40);
+	drawnFor = width;
 	const only = shot ? want : null;
 	let r;
 	let note = "";
@@ -127,7 +129,10 @@ async function show() {
 			throw new Error("This format needs Microsoft Office or LibreOffice to be shown.");
 		}
 		const data = await bytes(`/api/raw?file=${enc}`);
-		if (kind === "word") r = await renderDocx($doc, data);
+		if (kind === "word") {
+			r = await renderDocx($doc, data);
+			if (!shot) fitWord();
+		}
 		else if (kind === "sheet") r = await renderSheet($doc, data, { only });
 		else if (kind === "slides") r = await renderSlides($doc, data, { width, only });
 		else throw new Error("Not a document this viewer shows.");
@@ -147,6 +152,15 @@ async function show() {
 		window.__docShot = { page: n, last: both ? pair : n, pages: r.pages, unit, layout, note, text: await r.text(n), rect: { x: b.left + scrollX, y: b.top + scrollY, width: Math.ceil(b.width), height: Math.ceil(Math.min(b.height, 6000)) } };
 	}
 }
+// Word pages come at paper size: made smaller where the panel is narrower.
+function fitWord() {
+	const box = $doc.querySelector(".docx-wrapper");
+	if (!box) return;
+	box.style.zoom = "";
+	const wide = Math.max(...[...box.querySelectorAll("section.docx")].map((s) => s.offsetWidth), 1);
+	box.style.zoom = String(Math.min(1, (document.documentElement.clientWidth - 40) / wide));
+}
+let drawnFor = 0;
 document.getElementById("modes").addEventListener("click", (e) => {
 	const m = e.target.dataset?.m;
 	if (!m || m === mode) return;
@@ -177,6 +191,27 @@ const place = () => {
 	const el = els.find((e) => e.getBoundingClientRect().bottom > top) || els[0];
 	return el ? { i: els.indexOf(el), part: (top - el.getBoundingClientRect().top) / (el.offsetHeight || 1) } : null;
 };
+async function redraw() {
+	const at = place();
+	want = 1;
+	$doc.style.minHeight = `${$doc.offsetHeight}px`;
+	await run();
+	const els = $doc.querySelectorAll(".page");
+	const el = at && els[Math.min(at.i, els.length - 1)];
+	if (el) scrollTo(0, el.getBoundingClientRect().top + scrollY + at.part * el.offsetHeight - document.getElementById("bar").offsetHeight);
+	$doc.style.minHeight = "";
+}
+// Pages are drawn for the width there is: again when that changes a lot, or was nothing (hidden).
+let resized = null;
+addEventListener("resize", () => {
+	if (shot) return;
+	fitWord();
+	clearTimeout(resized);
+	resized = setTimeout(() => {
+		const now = Math.min(980, document.documentElement.clientWidth - 40);
+		if (now > 100 && Math.abs(now - drawnFor) > 30 && kind !== "word" && kind !== "sheet" && kind !== "image") redraw();
+	}, 300);
+});
 async function follow() {
 	let seen = null;
 	let drawn = null;
@@ -187,14 +222,7 @@ async function follow() {
 		// Drawn once the file has stopped changing for one round.
 		if (now && now !== drawn && now === seen) {
 			drawn = now;
-			const at = place();
-			want = 1;
-			$doc.style.minHeight = `${$doc.offsetHeight}px`;
-			await run();
-			const els = $doc.querySelectorAll(".page");
-			const el = at && els[Math.min(at.i, els.length - 1)];
-			if (el) scrollTo(0, el.getBoundingClientRect().top + scrollY + at.part * el.offsetHeight - document.getElementById("bar").offsetHeight);
-			$doc.style.minHeight = "";
+			await redraw();
 		}
 		seen = now;
 		await new Promise((r) => setTimeout(r, document.hidden ? 4000 : 1000));
@@ -214,6 +242,13 @@ function run() {
 	});
 }
 run();
+</script>
+<script>
+// In the canvas: lets you point at a place on a page to comment on it.
+if (new URLSearchParams(location.search).has("canvas")) {
+	window.__givernyViewer = true;
+	document.head.append(Object.assign(document.createElement("script"), { src: "/canvas-frame.js" }));
+}
 </script>
 </body>
 </html>

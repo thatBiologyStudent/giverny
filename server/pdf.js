@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 import { renderMarkdown } from "../public/markdown.js";
 import { scratchTab } from "./docs.js";
 
+// Charts and slide sizes, for sources that use them (public/charts.js).
+const CHARTS = () => `<script>${fs.readFileSync(new URL("../public/charts.js", import.meta.url), "utf8")}</script>`;
 const MM = 1 / 25.4;
 const SIZES = { a3: [297, 420], a4: [210, 297], a5: [148, 210], letter: [215.9, 279.4], legal: [215.9, 355.6], slides: [338.67, 190.5] };
 export const PDF_SIZES = Object.keys(SIZES);
@@ -37,11 +39,26 @@ export function markdownPage(md, title = "") {
 }
 
 // Relative images and styles are looked up in the source's folder. Goes first in <head>, before anything that uses it.
-function withHead(html, dir, name) {
-	const tag = (/<base\s/i.test(html) ? "" : `<base href="${esc(pathToFileURL(dir + path.sep).href)}">`) + (/<title[\s>]/i.test(html) ? "" : `<title>${esc(name)}</title>`);
+export function withHead(html, dir, name, more = "") {
+	const tag = more + (/<base\s/i.test(html) ? "" : `<base href="${esc(pathToFileURL(dir + path.sep).href)}">`) + (/<title[\s>]/i.test(html) ? "" : `<title>${esc(name)}</title>`);
 	const charset = /<meta[^>]+charset/i.test(html) ? "" : '<meta charset="utf-8">';
 	if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + charset + tag);
 	return /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, (m) => `${m}<head>${charset}${tag}</head>`) : `<!doctype html>${charset}${tag}${html}`;
+}
+
+/** The source of a document tool: a file, or text given with the call. { text, format, dir, name, source, out } */
+export function sourceOf(a, cwd, ext) {
+	const base = cwd || process.cwd();
+	const source = a.source ? path.resolve(base, String(a.source)) : null;
+	const hasText = typeof a.content === "string" && a.content.trim();
+	if (!source === !hasText) throw new Error("Give either source (a file) or content.");
+	if (source && !(fs.existsSync(source) && fs.statSync(source).isFile())) throw new Error(`No file at ${source}`);
+	const format = source ? FORMATS[path.extname(source).slice(1).toLowerCase()] : a.format || (/^\s*</.test(a.content) ? "html" : "markdown");
+	if (!["html", "markdown", "latex"].includes(format)) throw new Error("The source must be a .html or .md file.");
+	if (!source && !a.output) throw new Error(`Give output, the path for the ${ext} file.`);
+	const out = path.resolve(base, String(a.output || source.replace(/\.[^.\\/]+$/, ext)));
+	if (path.extname(out).toLowerCase() !== ext) throw new Error(`output must end in ${ext}`);
+	return { text: source ? fs.readFileSync(source, "utf8") : a.content, format, dir: source ? path.dirname(source) : base, name: path.basename(out, ext), source, out };
 }
 
 async function printHtml(browser, html, baseDir, file, o) {
@@ -51,7 +68,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 	try {
 		// Opened as a file, not from the app's own address: scripts in the document can't reach the app.
 		const page = path.join(tmp, "document.html");
-		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out))));
+		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out)), /class\s*=\s*["'][^"']*\b(chart|slide)\b/i.test(html) ? CHARTS() : ""));
 		return await scratchTab(browser, async ({ send, evalJs, goto }) => {
 			await send("Emulation.setEmulatedMedia", { media: "print" });
 			await goto(pathToFileURL(page).href);

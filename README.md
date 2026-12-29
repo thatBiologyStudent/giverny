@@ -30,6 +30,8 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 | `crop_figures` | Saves figures as PNG or JPEG files, as sharp as the original, with the white edge cut off |
 | `create_pdf` | Makes a PDF from Markdown, HTML or LaTeX and shows the agent its pages |
 | `edit_pdf` | Reorders, merges and turns pages; adds text, images and page numbers; highlights; fills in forms |
+| `make_slides` | Makes a PowerPoint file whose text, tables and charts stay editable |
+| `make_document` | Makes a Word file with real headings, tables, footnotes and a table of contents |
 | `pdf_info` | Page count and sizes, title, form fields |
 | `search_pubmed` | Searches PubMed by plain words or PubMed syntax |
 | `read_pubmed` | Abstracts, ready BibTeX entries, and the full text of open-access papers |
@@ -38,6 +40,20 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 You see the same document in the side panel, and it is redrawn when the file changes. See [Documents](#documents).
 
 ![Two figures cut out of a paper](brand/screenshots/figures.png)
+
+## Canvas: make something and point at what to change
+
+The third tab next to Work and Code is for things you want to look at: a web app, a slide deck, a document. Say what you
+want; the preview fills the window and the chat sits beside it.
+
+- **Comment on the preview.** Click something, or draw a box around it, and write what should change. The agent gets
+  the exact place. Small text changes you can make yourself, right there.
+- **Versions.** Every round is kept. Look at an older one, or go back to it.
+- **Run it.** Start, restart and stop an app with a button, and see it at phone and tablet width.
+- **Export** to PowerPoint, Word, PDF or PNG.
+
+Slides and documents made in a Work or Code chat have an **Open in canvas** button. You don't have to use it:
+"make me ten slides about herons" works in any chat and gives you the file.
 
 ## For code
 
@@ -120,13 +136,27 @@ Giverny looks for a new version on GitHub at every start and installs it when yo
   a file only you can open.
 - Settings, attachments and copies are in `~/.giverny`. Chats, agents, skills and hooks are Vibe's own, in `~/.vibe`.
 
-## Work and Code
+## Work, Code and Canvas
 
 The switch at the top of the sidebar picks a space.
 
 - **Code** works in a project folder. Sessions are grouped by project.
 - **Work** is a plain chat without access to your files or shell. Web search and your Mistral connectors stay on, so
   it can look through your Le Chat conversations once that connector is connected.
+- **Canvas** makes web apps, slides and documents next to a large preview. Each project gets its own folder in
+  `~/.giverny/canvas`, and the agent has the same tools and approvals as in Code. Chats opened from Work or Code with
+  **Open in canvas** (or `/canvas`) keep their files where they are.
+
+How the canvas works:
+
+- Slides and documents are designed as HTML or Markdown, and the Office file is made from that. To change one later, let
+  the agent change the source and export again: edits you make in PowerPoint or Word do not flow back.
+- In PowerPoint and Word files, text, tables and charts are real. Effects Office doesn't know are left out or
+  drawn as a picture, and Giverny lists what it noticed. Fonts must be installed on the computer that opens the file.
+- Previews run on your machine, on an address of their own, separate from Giverny's window. An app you
+  start runs with your user account's rights, like any `npm run dev`. API keys in Giverny's environment are not passed on.
+- Versions are copies in `~/.giverny/canvas-versions`: the last 150 per project, without `node_modules` and files over
+  20 MB. Projects with more than 3000 files or 400 MB have none; use Git there.
 
 ## The agent
 
@@ -201,7 +231,7 @@ The document tools are on by default (Settings → Browser → Document tools).
   the file, but covered or replaced words are only hidden: it is **not a redaction tool**. Password-protected PDFs
   are refused, and form fields take Western European characters only.
 - Scans hold no text, so the agent looks at them with `view_document`.
-- In plan mode, `create_pdf`, `edit_pdf` and `crop_figures` are refused.
+- In plan mode, `create_pdf`, `edit_pdf`, `crop_figures`, `make_slides` and `make_document` are refused.
 
 ### Settings
 
@@ -315,6 +345,10 @@ server/docs.js      attachments, Office/LibreOffice → PDF conversion, page cap
 server/pdf-edit.js  edit_pdf and pdf_info, with pdf-lib (server/vendor, MIT)
 server/figures.js   find_figures and crop_figures; the page work is in public/figures.js
 server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX compiled with the installed TeX
+server/office.js    make_slides and make_document: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
+server/canvas.js    preview servers of the canvas: files, live reload, the started app behind a proxy
+server/canvas-sessions.js  what a chat's canvas shows, comments, export
+server/versions.js  the versions of canvas projects
 server/mcp-registry.js  the official MCP Registry: search, ranking, entry → server settings
 server/references.js  check_references: BibTeX reader, registry lookups, comparison
 server/pubmed.js    search_pubmed and read_pubmed
@@ -330,6 +364,7 @@ desktop/           Electron shell (main.mjs, preload.cjs)
 build/             icons and the .ico builder; the installer goes to dist/
 server/settings.js  app settings, permission rules, AGENTS.md, skills, commands, hooks, shell jobs
 server/mock-acp.js  offline agent modelled on vibe-acp's messages
+public/canvas.js    the Canvas tab; canvas-frame.js runs inside the preview, charts.js draws charts on slides
 public/             the UI (no build step); public/vendor holds pdf.js, docx-preview, JSZip and SheetJS with their licenses
 .github/workflows/  the macOS build on GitHub Actions
 release.command   macOS one-click release script (double-click it in the repo folder)

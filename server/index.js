@@ -11,6 +11,8 @@ import { AgentHost, BUILTIN_AGENTS } from "./agents.js";
 import { Browser } from "./browser.js";
 import { listDirs, listTree, readProjectFile, searchFiles } from "./files.js";
 import { chatFromLog, searchChats } from "./chats.js";
+import { Canvas } from "./canvas.js";
+import { CanvasSessions, canvasGuidance, commentsText } from "./canvas-sessions.js";
 import { Memory } from "./memory.js";
 import { MCP_TOKEN, handleMcp, setDocViewListener } from "./mcp.js";
 import * as docs from "./docs.js";
@@ -152,6 +154,8 @@ function openInBrowser(url) {
 	} catch {}
 }
 const isWork = (cwd) => samePath(cwd, workDir) || isWorkFolder(cwd);
+const canvasDir = path.join(settingsLib.APP_DIR, "canvas");
+const spaceOf = (cwd) => (isWork(cwd) ? "work" : canvas.is(cwd) ? "canvas" : "code");
 const samePath = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 let prices = priceTable({ ...(config.prices || {}), ...(settingsLib.getSettings().prices || {}) });
 const settings = () => settingsLib.getSettings();
@@ -176,6 +180,19 @@ state.titles ||= {};
 // Mock mode has a browser profile of its own, so a test run never shares (or locks) the real one.
 const browser = new Browser({ path: config.browserPath, profile: argv.includes("--mock") ? path.join(stateDir, "browser-profile-mock") : undefined });
 browser.on("state", (info) => broadcast({ kind: "browser", data: info }));
+// The Canvas: live previews of what a chat makes, each project on a port of its own.
+state.canvasPorts ||= {};
+const canvas = new CanvasSessions({
+	canvas: new Canvas({ versionsDir: path.join(settingsLib.APP_DIR, "canvas-versions"), ports: state.canvasPorts, savePorts: () => saveState(), secrets: () => ["GIVERNY_KEY_STDIN", ...Object.keys(settings().providerKeys || {})] }),
+	dir: canvasDir,
+	workDir,
+	state,
+	saveState,
+	browser,
+	broadcast: (m) => broadcast(m),
+	port: PORT,
+});
+canvas.find = (id) => findSessionOrNull(id)?.s;
 // When the agent looks at a document, the app opens it in the side panel too.
 setDocViewListener((file, page, made) => broadcast({ kind: "docView", file, page, made }));
 // Code sessions get the browser as MCP tools when the agent accepts HTTP MCP servers.
@@ -209,7 +226,7 @@ async function chatsFor(cwd, everywhere) {
 // Plan mode refuses anything that changes files or runs commands, whatever the rules say.
 const PLAN_BLOCKED = new Set(["edit", "delete", "move", "execute"]);
 AgentHost.autoPermission = (s, params) => {
-	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures)/i.test(params.toolCall?.title || ""))) return "plan";
+	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures|make_(slides|document)|start_app)/i.test(params.toolCall?.title || ""))) return "plan";
 	return settingsLib.matchRules(settings().permissionRules, params.toolCall);
 };
 // Autocompact: Vibe compacts by itself at each model's threshold, which the setting writes into Vibe's config
@@ -281,6 +298,7 @@ function sendLeftoverInbox(h, s) {
 	return true;
 }
 AgentHost.onTurnEnd = (h, s, ev) => {
+	canvas.after(s);
 	if (sendLeftoverInbox(h, s)) return;
 	if (s.checkIn) {
 		const why = s.checkIn;
@@ -348,7 +366,8 @@ AgentHost.decorate = (info) => ({
 	title: state.titles?.[info.sessionId] || info.title,
 	planMode: !!state.planModes?.[info.sessionId],
 	orchestratorMode: !!state.orchestratorModes?.[info.sessionId],
-	space: isWork(info.cwd) ? "work" : "code",
+	space: spaceOf(info.cwd),
+	canvas: canvas.open(info.sessionId, info.cwd),
 	configOptions: (info.configOptions || []).map((o) =>
 		o.category === "model" || o.id === "model"
 			? { ...o, options: (o.options || []).map((x) => (Array.isArray(x.options) ? { ...x, options: x.options.map((y) => ({ ...y, price: priceFor(prices, y.value, y.name) })) } : { ...x, price: priceFor(prices, x.value, x.name) })) }
@@ -687,7 +706,7 @@ const server = http.createServer(async (req, res) => {
 			if (req.method !== "POST") return send(res, 405, "method not allowed", { Allow: "POST" });
 			const body = await readBody(req);
 			const msgs = Array.isArray(body) ? body : [body];
-			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, recall ? { memory, cwd: url.searchParams.get("cwd") || "", chats: (everywhere) => chatsFor(url.searchParams.get("cwd") || "", everywhere) } : docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT } : computer ? { computer: desktop } : {})))).filter(Boolean);
+			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, recall ? { memory, cwd: url.searchParams.get("cwd") || "", chats: (everywhere) => chatsFor(url.searchParams.get("cwd") || "", everywhere) } : docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT, canvas, noApps: isWork(url.searchParams.get("cwd") || "") } : computer ? { computer: desktop } : {})))).filter(Boolean);
 			if (!out.length) {
 				res.writeHead(202);
 				return res.end();
@@ -1040,7 +1059,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (p === "/api/dirs" && req.method === "GET") return send(res, 200, listDirs(url.searchParams.get("path") || ""));
 		if (p === "/api/files" && req.method === "GET") {
-			return send(res, 200, { files: await searchFiles(url.searchParams.get("cwd"), url.searchParams.get("q") || "") });
+			return send(res, 200, { files: await searchFiles(url.searchParams.get("cwd"), url.searchParams.get("q") || "", url.searchParams.has("all") ? 400 : undefined) });
 		}
 
 		// agents
@@ -1062,7 +1081,7 @@ const server = http.createServer(async (req, res) => {
 			}
 			if (m[2] === "history") {
 				const list = await h.listSessions(url.searchParams.get("cwd") || undefined);
-				return send(res, 200, { sessions: list.map((x) => ({ ...x, space: isWork(x.cwd) ? "work" : "code", ...(state.titles?.[x.sessionId] ? { title: state.titles[x.sessionId] } : {}) })) });
+				return send(res, 200, { sessions: list.map((x) => ({ ...x, space: spaceOf(x.cwd), ...(state.titles?.[x.sessionId] ? { title: state.titles[x.sessionId] } : {}) })) });
 			}
 			if (m[2] === "account") return send(res, 200, await h.account());
 			if (m[2] === "delete-session") {
@@ -1076,6 +1095,8 @@ const server = http.createServer(async (req, res) => {
 			const b = await readBody(req);
 			const agentId = b.agent || currentDefault();
 			const work = b.space === "work";
+			const making = b.space === "canvas" && !b.sessionId;
+			if (making) b.cwd = canvas.newFolder(b.name);
 			// A Work chat from another build keeps its own folder: Vibe opens a chat where it was started.
 			const other = work && b.sessionId && !samePath(b.cwd, workDir) && isWorkFolder(b.cwd) ? path.resolve(b.cwd) : null;
 			if (other) fs.mkdirSync(other, { recursive: true });
@@ -1097,6 +1118,7 @@ const server = http.createServer(async (req, res) => {
 				const has = (opt?.options || []).some((o) => o.value === WORK_AGENT || o.options?.some((x) => x.value === WORK_AGENT));
 				if (has) await h.setConfig(s.sessionId, "agent", WORK_AGENT).catch((e) => console.warn(`Work profile: ${e.message}`));
 			}
+			if (making) canvas.set(s.sessionId, { open: true, kind: ["web", "slides", "document"].includes(b.kind) ? b.kind : "web", at: Date.now() });
 			if (!b.sessionId) {
 				freshSessions.add(s.sessionId);
 				// Defaults from Settings for new sessions: model, thinking level, permission mode.
@@ -1132,7 +1154,7 @@ const server = http.createServer(async (req, res) => {
 				const always = ["model", "thinking", "thought_level"].includes(id) || ["model", "thought_level"].includes(opt?.category);
 				if (opt && valid && (always || opt.currentValue !== value)) await h.setConfig(s.sessionId, id, value).catch(() => {});
 			}
-			if (!work) touchProject(cwd);
+			if (!work && !canvas.is(cwd)) touchProject(cwd);
 			if (b.agent && b.agent !== state.defaultAgent) {
 				state.defaultAgent = b.agent;
 				saveState();
@@ -1149,6 +1171,7 @@ const server = http.createServer(async (req, res) => {
 				return send(res, 200, { ok: true });
 			}
 			if (action === "log" && req.method === "GET") return send(res, 200, { session: h.sessionInfo(s), log: s.log });
+			if (action === "canvas" && req.method === "GET") return send(res, 200, await canvas.info(s));
 			if (action === "connectors") {
 				const b = req.method === "POST" ? await readBody(req) : {};
 				const r = await h.connectors(sessionId, b.action || "list", b.params || {});
@@ -1181,6 +1204,10 @@ const server = http.createServer(async (req, res) => {
 					let blocks = b.prompt;
 					// "Ask when unsure": guidance goes after the first message of a new session only.
 					const fresh = freshSessions.delete(sessionId);
+					const hidden = (name, note) => (h.init?.agentCapabilities?.promptCapabilities?.embeddedContext ? { type: "resource", resource: { uri: `giverny://guidance/${name}`, mimeType: "text/markdown", text: note } } : { type: "text", text: note });
+					// Comments made on the canvas: what you pointed at, in words the agent can find in the source.
+					if (Array.isArray(blocks) && Array.isArray(b.comments) && b.comments.length) blocks = [...blocks, hidden("canvas-comments", commentsText(b.comments, canvas.entry(sessionId)?.file))];
+					if (fresh && Array.isArray(blocks) && canvas.is(s.cwd)) blocks = [...blocks, hidden("canvas", canvasGuidance(canvas.entry(sessionId)?.kind))];
 					if (fresh && settings().memory !== false && Array.isArray(blocks)) {
 						const embedded = h.init?.agentCapabilities?.promptCapabilities?.embeddedContext;
 						const note = memory.guidance(s.cwd, settingsLib.ASK_GUIDANCE_PREFIX);
@@ -1212,9 +1239,17 @@ const server = http.createServer(async (req, res) => {
 						blocks = at < 0 ? [...blocks, ...r.blocks] : [...blocks.slice(0, at), ...r.blocks, ...blocks.slice(at)];
 					}
 					desktop.resume();
+					canvas.before(s, b.text);
 					h.prompt(sessionId, blocks, b.text || "", { files });
 					return send(res, 200, { ok: true });
 				}
+				// The canvas of this chat: { action, … } (server/canvas-sessions.js).
+				case "canvas":
+					{
+						const r = await canvas.act(s, String(b.action || ""), b);
+						if (b.action === "open" || b.action === "close") h.touch(sessionId); // the layout changes in every window
+						return send(res, 200, r);
+					}
 				case "plan":
 					await setPlanMode(h, s, !!b.on);
 					return send(res, 200, { session: h.sessionInfo(s) });
@@ -1256,7 +1291,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		send(res, 404, "not found");
 	} catch (e) {
-		send(res, e.code === -32000 ? 401 : 500, errorBody(e));
+		send(res, e.code === -32000 ? 401 : e.http || 500, errorBody(e));
 	}
 });
 
@@ -1269,6 +1304,7 @@ server.listen(PORT, HOST, () => {
 const shutdown = () => {
 	for (const h of hosts.values()) h.stop();
 	browser.stop();
+	canvas.canvas.close();
 	setTimeout(() => process.exit(0), 400);
 };
 process.on("SIGINT", shutdown);

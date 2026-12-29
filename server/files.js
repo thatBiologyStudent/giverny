@@ -104,7 +104,7 @@ export function listDirs(p) {
 }
 
 // ---------- side panel: file tree and viewer ----------
-const TREE_IGNORE = new Set([".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build", "target", ".idea", ".vs"]);
+export const TREE_IGNORE = new Set([".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build", "target", ".idea", ".vs"]);
 function inside(root, rel) {
 	const base = path.resolve(root);
 	const full = path.resolve(base, rel || ".");
