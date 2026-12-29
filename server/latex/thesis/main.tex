@@ -1,0 +1,34 @@
+% One-sided for a PDF or simple print; twoside for a bound book.
+\documentclass[11pt, oneside, numbers=noenddot, bibliography=totoc, listof=totoc]{scrbook}
+\input{layout}
+
+% What the title page says
+\newcommand{\thesistitle}{The title of the thesis}
+\newcommand{\thesisauthor}{Your Name}
+\newcommand{\thesiskind}{Master's thesis}
+\newcommand{\thesisplace}{Name of the university\\Name of the department}
+\newcommand{\thesissupervisor}{Name of the supervisor}
+\hypersetup{pdftitle=\thesistitle, pdfauthor=\thesisauthor}
+
+\begin{document}
+\frontmatter
+\input{titlepage}
+\chapter*{Abstract}
+\input{chapters/abstract}
+\tableofcontents
+
+\mainmatter
+\input{chapters/introduction}
+\input{chapters/background}
+\input{chapters/methods}
+\input{chapters/results}
+\input{chapters/discussion}
+\input{chapters/conclusion}
+
+\appendix
+\input{chapters/appendix}
+
+\backmatter
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

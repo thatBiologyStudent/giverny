@@ -11,7 +11,7 @@ section.slide:last-of-type { break-after: auto; }
 .chart { min-height: 40px; }
 .chart > svg { display: block; width: 100%; height: 100%; overflow: visible; }
 @media print { :root:has(section.slide) body { margin: 0; } }
-body.poster, body.figure { box-sizing: border-box; position: relative; margin: 0; background-color: #fff; }
+body.poster, body.figure, body.illustration { box-sizing: border-box; position: relative; margin: 0; background-color: #fff; }
 body.poster { overflow: hidden; }`;
 	(document.head || document.documentElement).prepend(css);
 
@@ -27,14 +27,14 @@ body.poster { overflow: hidden; }`;
 			if (!m && /landscape/.test(t)) [w, h] = [h, w];
 			return { kind: "poster", w: Math.min(3000, Math.max(50, w)), h: Math.min(3000, Math.max(50, h)) };
 		}
-		if (b?.classList.contains("figure")) return { kind: "figure", w: Math.min(1000, Math.max(20, parseFloat(b.dataset.width) || 180)), h: null };
+		if (b?.matches(".figure, .illustration")) return { kind: "figure", w: Math.min(1000, Math.max(20, parseFloat(b.dataset.width) || 180)), h: null };
 		return null;
 	};
 	const sized = () => {
 		const p = paper();
 		if (!p) return;
 		const st = document.createElement("style");
-		st.textContent = `body.${p.kind} { width: ${p.w}mm !important; ${p.h ? `height: ${p.h}mm !important;` : ""} }`;
+		st.textContent = `body.poster, body.figure, body.illustration { width: ${p.w}mm !important; ${p.h ? `height: ${p.h}mm !important;` : ""} }`;
 		document.head.append(st);
 	};
 	document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", sized) : sized();

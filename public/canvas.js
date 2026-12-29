@@ -1,7 +1,7 @@
 // The Canvas: a large live preview with the chat beside it. Shows what a chat makes (pages, apps, slides, documents),
 // its versions and its code, and turns a click on the preview into a comment for the agent.
 const DEVICES = [["full", "Full width", 0], ["tablet", "Tablet", 820], ["phone", "Phone", 390]];
-const KIND_NAMES = { page: "Page", slides: "Slides", document: "Document", image: "Image", sheet: "Spreadsheet", poster: "Poster", figure: "Figure", app: "App" };
+const KIND_NAMES = { page: "Page", slides: "Slides", document: "Document", image: "Image", sheet: "Spreadsheet", poster: "Poster", figure: "Figure", illustration: "Illustration", latex: "LaTeX", app: "App" };
 /** What the start page offers. */
 export const CANVAS_KINDS = [
 	{ id: "web", icon: "globe", name: "Web app", sub: "A page, a tool, a small game", hint: "Describe the app or page you want", sample: "A one-page site for a small bakery with opening hours, a map sketch and an order form" },
@@ -10,6 +10,8 @@ export const CANVAS_KINDS = [
 	{ id: "sheet", icon: "table", name: "Spreadsheet", sub: "For Excel, with formulas", hint: "What should the spreadsheet work out?", sample: "A monthly budget for a shared flat with three people, who owes whom, and a chart of the costs" },
 	{ id: "poster", icon: "poster", name: "Poster", sub: "A0 to A4, for print", hint: "What is the poster about?", sample: "An A0 conference poster about urban herons with space for my results, two example charts and a clear take-home message" },
 	{ id: "figure", icon: "chart", name: "Figure", sub: "For papers, 300 or 600 dpi", hint: "What should the figure show?", sample: "A two-panel figure, 180 mm wide: growth curves of two strains, and a bar chart with error bars. Use placeholder data and mark it as such" },
+	{ id: "illustration", icon: "shapes", name: "Illustration", sub: "Workflows, pathways, diagrams", hint: "What should the illustration show?", sample: "A workflow in five steps: mouse, tissue sample, RNA extraction, sequencing, data analysis" },
+	{ id: "latex", icon: "sigma", name: "LaTeX", sub: "Papers, theses, Beamer slides", hint: "What do you want to write? You can add your own template", sample: "A two-column paper with my name on it, sections for introduction, methods, results and discussion. I write the text myself" },
 ];
 
 export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath, openModal, closeModal }) {
@@ -52,17 +54,22 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	const stage = h("div", { class: "cv-stage" }, holder, over);
 	const code = h("div", { class: "cv-code hidden" });
 	const grip = h("div", { class: "cv-grip", title: "Drag to resize the chat" });
-	root.append(bar, note, stage, code, grip);
+	const mid = h("div", { class: "cv-mid" }, code, stage);
+	root.append(bar, note, mid, grip);
+	// LaTeX: the source is written beside the typeset pages.
+	const isLatex = (v) => v.info?.target.kind === "latex";
+	const beside = (v) => v.mode === "code" && isLatex(v) && !v.version;
 
 	const enc = (p) => p.split("/").map(encodeURIComponent).join("/");
 	const inViewer = (file) => /\.(pdf|docx?|pptx?|xlsx?|od[tsp])$/i.test(file);
 	function address(v) {
 		const i = v.info;
 		if (!i) return "";
-		if (v.version) return i.target.file && !inViewer(i.target.file) ? `${i.base}__giverny/version/${i.store}/${v.version}/${enc(i.target.file)}` : "";
+		if (v.version) return i.target.file && !inViewer(i.target.file) && !isLatex(v) ? `${i.base}__giverny/version/${i.store}/${v.version}/${enc(i.target.file)}` : "";
 		if (i.target.app) return i.app.status === "running" ? i.base : "";
 		if (!i.target.file) return "";
-		if (inViewer(i.target.file)) return `/viewer.html?canvas=1&file=${encodeURIComponent(joinPath(i.root, i.target.file))}${document.documentElement.classList.contains("light") ? "" : "&theme=dark"}`;
+		if (isLatex(v) && !i.latex.pdf) return "";
+		if (isLatex(v) || inViewer(i.target.file)) return `/viewer.html?canvas=1&file=${encodeURIComponent(isLatex(v) ? i.latex.pdf : joinPath(i.root, i.target.file))}${document.documentElement.classList.contains("light") ? "" : "&theme=dark"}`;
 		return `${i.base}${enc(i.target.file)}?__giverny_file`;
 	}
 	let shown = "";
@@ -127,7 +134,9 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		const running = i?.app.status === "running";
 		const newest = i?.versions[0]?.id || 0;
 		if (v.version && !i.versions.some((x) => x.id === v.version)) v.version = 0;
-		const canPoint = !!address(v) && v.mode === "preview" && !v.version;
+		const canPoint = !!address(v) && (v.mode === "preview" || beside(v)) && !v.version;
+		const tex = isLatex(v) && !v.version ? i.latex : null;
+		if (tex && tex.status !== "running" && v.goto) followText(cs, v);
 		if (!canPoint && v.picking) setPicking(false, true);
 		bar.replaceChildren(
 			h("button", { class: `icon-btn${app.classList.contains("collapsed") ? "" : " hidden"}`, title: "Show sidebar", onclick: () => ((folded = false), app.classList.remove("collapsed"), renderAll()) }, icon("sidebar")),
@@ -136,8 +145,11 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			i?.app.startable && isApp ? appButton(cs, i) : null,
 			running && isApp ? btn("redo", "Restart the app", () => act(cs, "start", { restart: true }), { title: "Stop and start again, for example after changes to server code" }) : null,
 			h("span", { class: "spacer" }),
-			h("div", { class: "cv-seg", role: "group" }, ...[["preview", "Preview"], ["code", "Code"]].map(([m, label]) => h("button", { class: v.mode === m ? "on" : "", "aria-pressed": String(v.mode === m), onclick: () => setMode(cs, v, m) }, label))),
+			h("div", { class: "cv-seg", role: "group" }, ...[["preview", "Preview"], ["code", isLatex(v) ? "Write" : "Code"]].map(([m, label]) => h("button", { class: v.mode === m ? "on" : "", "aria-pressed": String(v.mode === m), onclick: () => setMode(cs, v, m) }, label))),
 			h("span", { class: "spacer" }),
+			tex?.status === "running" ? h("span", { class: "cv-state" }, "Typesetting…") : null,
+			tex?.errors.length && tex.pdf ? btn("alert", "LaTeX found a mistake", (e) => texMenu(e.currentTarget, cs, v), { text: "Mistake", title: "LaTeX stopped at a mistake. You see the last version that worked." }) : null,
+			tex?.notes.length && !tex.errors.length ? btn("alert", `${tex.notes.length} hint${tex.notes.length > 1 ? "s" : ""} from LaTeX`, (e) => texMenu(e.currentTarget, cs, v), { text: String(tex.notes.length), title: "Hints from LaTeX" }) : null,
 			v.errors.length ? btn("alert", `${v.errors.length} error${v.errors.length > 1 ? "s" : ""} on the page`, (e) => errorMenu(e.currentTarget, v), { text: String(v.errors.length) }) : null,
 			btn("comment", "Comment", () => setPicking(!v.picking), { on: v.picking, disabled: !canPoint, text: "Comment", title: "Click something in the preview, or draw a box around it, and say what to change" }),
 			["page", "app", "", undefined].includes(isApp ? "app" : t.kind) ? btn(v.device === "phone" ? "phone" : v.device === "tablet" ? "tablet" : "monitor", "Screen size", (e) => deviceMenu(e.currentTarget, v)) : null,
@@ -155,9 +167,11 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 				h("button", { class: "btn", onclick: () => ((v.version = 0), draw()) }, "Show the newest"),
 				h("button", { class: "btn primary", disabled: cs.info.busy, title: cs.info.busy ? "Wait until the agent is done" : "", onclick: () => restore(cs, v, old) }, "Go back to this version"),
 			);
-		stage.classList.toggle("hidden", v.mode !== "preview");
+		stage.classList.toggle("hidden", v.mode !== "preview" && !beside(v));
+		mid.classList.toggle("beside", beside(v));
 		code.classList.toggle("hidden", v.mode !== "code");
-		if (v.mode === "code") return drawCode(cs, v);
+		if (v.mode === "code") drawCode(cs, v);
+		if (v.mode === "code" && !beside(v)) return;
 		const width = DEVICES.find((d) => d[0] === v.device)[2];
 		holder.style.width = width ? `${width}px` : "";
 		holder.classList.toggle("device", !!width);
@@ -182,8 +196,69 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 				i.app.status === "failed" ? h("button", { class: "btn", onclick: () => ask(cs, `The app does not start (${i.app.error}). Its output ends with:\n\n${i.app.log.slice(-1500)}\n\nPlease fix it.`) }, "Ask the agent to fix it") : null,
 			];
 		}
+		if (isLatex(v) && !v.version && !i.latex.pdf) {
+			if (i.latex.status === "missing") return [h("h2", {}, "LaTeX is not installed"), h("p", { class: "muted" }, "Giverny uses the TeX on your computer to typeset this. Install MacTeX (Mac), MiKTeX (Windows) or TeX Live, then reload."), h("button", { class: "btn", onclick: () => refresh(cs) }, "Try again")];
+			if (i.latex.status !== "failed") return [h("p", { class: "muted" }, "Typesetting… The first time takes a little longer.")];
+			return [h("h2", {}, "LaTeX found a mistake"), h("pre", { class: "cv-log" }, texErrors(i.latex)), h("div", { class: "cv-row" }, i.latex.errors[0]?.file ? h("button", { class: "btn", onclick: () => goTo(cs, v, texFile(i, i.latex.errors[0].file), i.latex.errors[0].line) }, "Show the line") : null, h("button", { class: "btn primary", onclick: () => askTex(cs, i) }, "Ask the agent to fix it"))];
+		}
 		if (!i.target.file && !i.target.app) return [h("div", { class: "cv-mark" }), h("h2", {}, cs.info.busy ? "On it" : "Nothing to show yet"), h("p", { class: "muted" }, cs.info.busy ? "The preview appears here as soon as there is something to see." : "Tell the agent in the chat what you want to make.")];
 		return null;
+	}
+	const texErrors = (t) => t.errors.map((e) => `${e.file ? `${e.file}, line ${e.line}: ` : ""}${e.message}${e.near ? `\n   ${e.near}` : ""}`).join("\n");
+	// Files in messages of LaTeX are relative to the document.
+	const texFile = (i, file) => {
+		const dir = i.target.file.split("/").slice(0, -1).join("/");
+		return dir && !file.startsWith("..") ? `${dir}/${file}` : file;
+	};
+	const askTex = (cs, i) => ask(cs, `LaTeX can't typeset ${i.target.file}:\n${texErrors(i.latex)}\nPlease fix it without changing my text.`);
+	function texMenu(at, cs, v) {
+		const i = v.info;
+		const bad = i.latex.errors.length > 0;
+		popover(
+			at,
+			() => [
+				h("div", { class: "ph" }, bad ? "LaTeX stopped here" : "Hints from LaTeX"),
+				...i.latex.errors.map((e) => (e.file ? pi(e.message, () => goTo(cs, v, texFile(i, e.file), e.line), { sub: `${e.file}, line ${e.line}${e.near ? `: ${e.near}` : ""}` }) : h("div", { class: "cv-err" }, e.message))),
+				...(bad ? [] : i.latex.notes.map((n) => h("div", { class: "cv-pad" }, n))),
+				h("hr"),
+				pi("Ask the agent to fix it", () => (bad ? askTex(cs, i) : ask(cs, `LaTeX reports for ${i.target.file}:\n${i.latex.notes.map((n) => `- ${n}`).join("\n")}\nPlease fix this without changing my text.`)), { icon: "arrow-right" }),
+			],
+			"right",
+		);
+	}
+	/** Opens a source file at a line, beside the pages. */
+	async function goTo(cs, v, path, line) {
+		if (v.code?.path !== path) {
+			await openFile(cs, v, path);
+			if (v.code?.path !== path) return;
+		}
+		v.mode = "code";
+		draw();
+		await drawCode(cs, v);
+		const text = area.value;
+		let at = 0;
+		for (let n = 1; n < line && at >= 0; n++) at = text.indexOf("\n", at) + 1 || -1;
+		at = Math.max(0, at);
+		const to = text.indexOf("\n", at);
+		// How far down the line is, with wrapped lines: measured in a copy, so that Undo keeps working.
+		const copy = area.cloneNode();
+		Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${area.clientWidth}px`, height: "0", flex: "none" });
+		area.after(copy);
+		copy.value = text.slice(0, at);
+		const down = copy.scrollHeight;
+		copy.remove();
+		area.focus();
+		area.setSelectionRange(at, to < 0 ? text.length : to);
+		area.scrollTop = Math.max(0, down - area.clientHeight / 3);
+	}
+	/** After you saved: the pages move to the place you wrote at. */
+	async function followText(cs, v) {
+		const { file, line } = v.goto;
+		v.goto = null;
+		if (v.info.latex.status !== "ok") return;
+		const r = await call(cs, "find", { path: v.info.target.file, file, line }).catch(() => null);
+		// The viewer needs a moment to notice and draw the new pages.
+		if (r?.spot) setTimeout(() => current()?.v === v && frame.contentWindow?.postMessage({ spot: r.spot }, location.origin), 2200);
 	}
 	function appButton(cs, i) {
 		const st = i.app.status;
@@ -253,7 +328,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	function exportMenu(at, cs, v) {
 		const i = v.info;
 		const item = i.items.find((x) => x.path === i.target.file);
-		const formats = !item?.source || i.target.app ? [] : item.kind === "slides" ? [["pptx", "PowerPoint", "Text, tables and charts stay editable"], ["pdf", "PDF"], ["png", "Images", "One PNG a slide"]] : item.kind === "document" ? [["docx", "Word", "Text, tables and headings stay editable"], ["pdf", "PDF"]] : item.kind === "sheet" ? [["xlsx", "Excel", "Formulas and charts stay live"], ["pdf", "PDF"]] : item.kind === "poster" ? [["pdf", "PDF", "At its real size, for printing"], ["png", "Image, 150 dpi", "A PNG for screens and mail", 150], ["png", "Image, 300 dpi", "A large PNG", 300]] : item.kind === "figure" ? [["pdf", "PDF", "Text and lines stay sharp at any size"], ["png", "Image, 300 dpi", "PNG", 300], ["png", "Image, 600 dpi", "PNG, for line art in journals", 600]] : [["pdf", "PDF"], ["png", "Image", "The whole page as a PNG"]];
+		const formats = !item?.source || i.target.app ? [] : item.kind === "slides" ? [["pptx", "PowerPoint", "Text, tables and charts stay editable"], ["pdf", "PDF"], ["png", "Images", "One PNG a slide"]] : item.kind === "latex" ? [["pdf", "PDF"], ["zip", "Sources", "A ZIP with everything the document needs, for Overleaf or a journal"]] : item.kind === "document" ? [["docx", "Word", "Text, tables and headings stay editable"], ["pdf", "PDF"]] : item.kind === "sheet" ? [["xlsx", "Excel", "Formulas and charts stay live"], ["pdf", "PDF"]] : item.kind === "poster" ? [["pdf", "PDF", "At its real size, for printing"], ["png", "Image, 150 dpi", "A PNG for screens and mail", 150], ["png", "Image, 300 dpi", "A large PNG", 300]] : ["figure", "illustration"].includes(item.kind) ? [...(item.kind === "illustration" ? [["svg", "SVG", "For Illustrator and Inkscape; every part stays editable"]] : []), ["pdf", "PDF", "Text and lines stay sharp at any size"], ["png", "Image, 300 dpi", "PNG", 300], ["png", "Image, 600 dpi", "PNG, for line art in journals", 600]] : [["pdf", "PDF"], ["png", "Image", "The whole page as a PNG"]];
 		popover(
 			at,
 			() => [
@@ -269,7 +344,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	async function styleMenu(at, cs, v) {
 		const list = await savedStyles();
 		const file = v.info.target.file;
-		const can = !v.info.target.app && /\.(html?|sheet\.json)$/i.test(file || "");
+		const can = !v.info.target.app && /\.(html?|sheet\.json|tex)$/i.test(file || "");
 		popover(
 			at,
 			() => [
@@ -338,7 +413,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		pop?.remove();
 		pop = null;
 	}
-	const spot = (p) => [p.page && (p.of > 1 || !p.item) ? `${p.unit} ${p.page}` : "", p.range ? `cells ${p.range}` : p.item?.cell ? (/^(row|column) /.test(p.item.name) ? p.item.name : `cell ${p.item.name}`) : p.area ? "marked area" : p.item?.text ? `“${p.item.text.slice(0, 40)}${p.item.text.length > 40 ? "…" : ""}”` : p.item?.chart ? "the chart" : p.item ? `<${p.item.tag}>` : ""].filter(Boolean).join(", ");
+	const spot = (p) => [p.page && !p.source && (p.of > 1 || !p.item) ? `${p.unit} ${p.page}` : "", p.range ? `cells ${p.range}` : p.item?.cell ? (/^(row|column) /.test(p.item.name) ? p.item.name : `cell ${p.item.name}`) : p.area ? "marked area" : p.source ? `${p.source.file}, line ${p.source.line}` : p.item?.part && !p.item.text ? p.item.part : p.item?.text ? `“${p.item.text.slice(0, 40)}${p.item.text.length > 40 ? "…" : ""}”` : p.item?.chart ? "the chart" : p.item ? `<${p.item.tag}>` : ""].filter(Boolean).join(", ");
 	function comment(p) {
 		closeComment();
 		const { cs, v } = current();
@@ -347,7 +422,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		const add = () => {
 			const text = box.value.trim();
 			if (!text) return box.focus(), false;
-			const { rect, edit, type, giverny, ...where } = p;
+			const { rect, edit, type, giverny, pt, ...where } = p;
 			(cs.comments ||= []).push({ ...where, text, file, spot: spot(p) });
 			closeComment();
 			post({ again: true });
@@ -355,6 +430,43 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			return true;
 		};
 		const send = () => add() && (setPicking(false), sendPrompt());
+		// LaTeX: look up which piece of the source stands here.
+		if (isLatex(v) && p.pt && p.source === undefined) {
+			p.source = null;
+			call(cs, "locate", { path: v.info.target.file, page: p.page, x: p.pt.x, y: p.pt.y }).then(
+				(r) => {
+					if (!r.source || !pop?.contains(box)) return;
+					p.source = r.source;
+					pop.querySelector(".cv-where").textContent = spot(p);
+					pop.classList.add("tex");
+					pop.querySelector(".cv-row").prepend(h("button", { class: "link", onclick: editSource }, "Edit text"), h("button", { class: "link", title: "Open the source at this line", onclick: () => (setPicking(false), goTo(cs, v, p.source.file, p.source.line)) }, "Go to source"));
+				},
+				() => {},
+			);
+		}
+		const editSource = () => {
+			const { file: path, from, text } = p.source;
+			const field = h("textarea", { class: "cv-source", rows: String(Math.min(12, Math.max(3, text.split("\n").reduce((n, l) => n + 1 + Math.floor(l.length / 50), 0)))), "aria-label": "Source text" });
+			field.value = text;
+			const save = async () => {
+				if (field.value === text) return closeComment(), post({ again: true });
+				if (v.dirty && v.code?.path === path) return toast("You have unsaved changes in this file. Save them first.", "error");
+				try {
+					await call(cs, "lines", { path, from, was: text, text: field.value });
+					closeComment();
+					post({ again: true });
+				} catch (e) {
+					toast(e.message, "error");
+				}
+			};
+			field.addEventListener("keydown", (e) => {
+				if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.preventDefault(), save();
+				if (e.key === "Escape") e.stopPropagation(), closeComment(), post({ again: true });
+			});
+			pop.classList.add("wide");
+			pop.replaceChildren(h("div", { class: "cv-where" }, spot(p)), field, h("div", { class: "cv-row" }, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => (delete p.source, comment(p)) }, "Back"), h("button", { class: "btn primary", onclick: save }, "Save")));
+			field.focus();
+		};
 		// Plain text can be changed right here, without the agent.
 		const words = p.edit !== undefined && file && /\.(html?|md)$/i.test(file) ? p.edit.replace(/\s+/g, " ").trim() : "";
 		const cell = file && p.item?.cell && !/^(row|column) /.test(p.item.name) ? p.item : null;
@@ -387,6 +499,20 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			field.focus();
 			field.select();
 		};
+		const recolor = (item) => {
+			const now = (/\d+/.test(item.color) ? item.color.match(/[\d.]+/g) : [0, 0, 0]).slice(0, 3).map((x) => Math.round(+x).toString(16).padStart(2, "0")).join("");
+			const pick = h("input", { type: "color", value: `#${now}`, "aria-label": "Color" });
+			pick.addEventListener("change", async () => {
+				try {
+					await call(cs, "color", { path: file, id: item.id, prop: item.prop, color: pick.value });
+					closeComment();
+					if (v.info.app.status === "running") load(address(v), true);
+				} catch (e) {
+					toast(e.message, "error");
+				}
+			});
+			return h("label", { class: "link cv-color", title: "Change its color" }, pick, "Color");
+		};
 		const editCell = () => {
 			const field = h("input", { type: "text", value: cell.raw, "aria-label": `Content of ${cell.name}`, spellcheck: "false" });
 			const save = async () => {
@@ -411,7 +537,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			if (e.key === "Enter" && !e.shiftKey) e.preventDefault(), send();
 			if (e.key === "Escape") e.stopPropagation(), closeComment(), post({ again: true });
 		});
-		pop = h("div", { class: "cv-pop", role: "dialog", "aria-label": "Comment" }, h("div", { class: "cv-where" }, spot(p) || "This place"), box, h("div", { class: "cv-row" }, words || cell ? h("button", { class: "link", onclick: editText }, cell ? "Edit cell" : "Edit text") : null, h("span", { class: "spacer" }), h("button", { class: "btn", title: "Collect several comments and send them together", onclick: add }, "Add more"), h("button", { class: "btn primary", onclick: send }, "Send")));
+		pop = h("div", { class: "cv-pop", role: "dialog", "aria-label": "Comment" }, h("div", { class: "cv-where" }, spot(p) || "This place"), box, h("div", { class: "cv-row" }, words || cell ? h("button", { class: "link", onclick: editText }, cell ? "Edit cell" : "Edit text") : null, file && p.item?.id && p.item.prop ? recolor(p.item) : null, h("span", { class: "spacer" }), h("button", { class: "btn", title: "Collect several comments and send them together", onclick: add }, "Add more"), h("button", { class: "btn primary", onclick: send }, "Send")));
 		root.append(pop);
 		const f = frame.getBoundingClientRect();
 		const r = root.getBoundingClientRect();
@@ -475,6 +601,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	const head = h("span", { class: "cv-path" });
 	const files = h("div", { class: "cv-files" });
 	code.append(files, h("div", { class: "cv-pane" }, h("div", { class: "cv-pane-head" }, head, saveBtn), area));
+	const texRank = (v, f) => (f === v.info.target.file ? 0 : /layout|preamble|titlepage/i.test(f) ? 3 : /\.tex$/i.test(f) ? 1 + (v.info.latex.parts.indexOf(f) + 1 || 900) / 1000 : /\.bib$/i.test(f) ? 2 : 4);
 	let listed = "";
 	async function drawCode(cs, v, fresh) {
 		const i = v.info;
@@ -485,6 +612,8 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			v.files = r.files.filter((f) => !/\.(png|jpe?g|gif|webp|avif|ico|icns|pdf|docx?|pptx?|xlsx?|od[tsp]|zip|gz|woff2?|ttf|otf|mp[34]|mov|webm|wav|sqlite|db)$/i.test(f)); // text only
 		}
 		if (current()?.v !== v) return;
+		if (isLatex(v) && v.files) v.files = [...v.files].sort((a, b) => texRank(v, a) - texRank(v, b));
+		area.wrap = isLatex(v) || /\.(md|txt)$/i.test(v.code?.path || "") ? "soft" : "off";
 		const list = cs.info.space === "work" ? i.items.filter((x) => x.source || x.path.endsWith(".svg")).map((x) => x.path) : v.files || [];
 		files.replaceChildren(...list.map((f) => h("button", { class: f === v.code?.path ? "on" : "", title: f, onclick: () => openFile(cs, v, f) }, f)), !list.length ? h("div", { class: "cv-pad muted" }, "No files yet") : null);
 		if (!v.code) {
@@ -539,7 +668,8 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		}
 		Object.assign(v.code, { content, draft: undefined, mtime: r.mtime });
 		v.dirty = v.stale = false;
-		toast("Saved");
+		if (isLatex(v)) (v.info.latex.status = "running"), draw(), v.goto = { file: v.code.path, line: area.value.slice(0, area.selectionStart).split("\n").length };
+		else toast("Saved");
 		refresh(cs);
 	}
 

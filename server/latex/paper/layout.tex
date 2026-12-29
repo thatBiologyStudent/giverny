@@ -1,0 +1,27 @@
+% The look of the document. The text is in main.tex and sections/.
+\usepackage[T1]{fontenc}
+\usepackage[a4paper, margin=27mm, top=25mm, bottom=28mm]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage[font=small, labelfont=bf, labelsep=period]{caption}
+\usepackage[round]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{1F5E57}
+\titleformat{\section}{\Large\bfseries\color{accent}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{1.6em}{0.6em}
+\titlespacing*{\subsection}{0pt}{1.2em}{0.4em}
+\setlist{itemsep=0.2em, topsep=0.4em}
+\linespread{1.08}
+\graphicspath{{figures/}}
+\hypersetup{colorlinks, allcolors=accent}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}

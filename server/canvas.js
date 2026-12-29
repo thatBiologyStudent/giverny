@@ -11,6 +11,7 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { TREE_IGNORE } from "./files.js";
 import { markdownPage } from "./pdf.js";
+import { withParts } from "./parts.js";
 import { readSheets, sheetPage } from "./sheets.js";
 import { Versions } from "./versions.js";
 
@@ -22,6 +23,7 @@ const TYPES = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8
 const FRAME = { "Content-Security-Policy": "frame-ancestors http://127.0.0.1:* http://localhost:*" };
 /** The source of a spreadsheet, see sheets.js. */
 export const isSheet = (p) => /\.sheet\.json$/i.test(p);
+const TEX_ROOT = /^[^%\n]*\\documentclass\b/m;
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
 const KINDS = { html: "page", htm: "page", svg: "image", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", pdf: "document", docx: "document", pptx: "slides", xlsx: "sheet", md: "document" };
 
@@ -36,9 +38,10 @@ function sheetView(text, dir, load, print) {
 }
 
 /** The script every previewed page gets: charts, comments, fitting slides to the window, reloading. */
-export const frameScript = () => ["charts.js", "canvas-frame.js"].map((f) => fs.readFileSync(path.join(PUBLIC, f), "utf8")).join("\n");
+export const frameScript = () => ["charts.js", "drawing.js", "canvas-frame.js"].map((f) => fs.readFileSync(path.join(PUBLIC, f), "utf8")).join("\n");
 const TAG = '<script src="/__giverny/frame.js"></script>';
 export function inject(html, tag = TAG) {
+	html = withParts(html);
 	if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + tag);
 	if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${tag}</head>`);
 	return /<!doctype[^>]*>/i.test(html) ? html.replace(/<!doctype[^>]*>/i, (m) => m + tag) : tag + html;
@@ -55,10 +58,10 @@ export function insideOf(root, rel) {
 	return full;
 }
 
-/** What an HTML file is: slides (section.slide), a document, poster or figure (class of body) or a page. */
+/** What an HTML file is: slides (section.slide), a document, poster, figure or illustration (class of body) or a page. */
 export function htmlKind(text) {
 	if (/<section[^>]*\bclass\s*=\s*["'][^"']*\bslide\b/i.test(text)) return "slides";
-	const body = /<body[^>]*\bclass\s*=\s*["'][^"']*\b(document|poster|figure)\b/i.exec(text);
+	const body = /<body[^>]*\bclass\s*=\s*["'][^"']*\b(document|poster|figure|illustration)\b/i.exec(text);
 	if (body) return body[1].toLowerCase();
 	return "page";
 }
@@ -79,11 +82,11 @@ export function viewables(root, limit = 60) {
 				continue;
 			}
 			const sheet = isSheet(rel);
-			let kind = sheet ? "sheet" : KINDS[extOf(e.name)];
+			let kind = sheet ? "sheet" : extOf(e.name) === "tex" ? (e.isFile() && TEX_ROOT.test(head(path.join(root, rel), 20000)) ? "latex" : "") : KINDS[extOf(e.name)];
 			if (!kind || !e.isFile()) continue;
 			const full = path.join(root, rel);
 			if (kind === "page") kind = htmlKind(head(full, 200000));
-			out.push({ path: rel, kind, source: sheet || /^(html?|md)$/.test(extOf(rel)), mtime: fs.statSync(full).mtimeMs });
+			out.push({ path: rel, kind, source: sheet || /^(html?|md|tex)$/.test(extOf(rel)), mtime: fs.statSync(full).mtimeMs });
 		}
 	};
 	walk("", 0);

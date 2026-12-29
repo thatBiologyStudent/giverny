@@ -122,6 +122,7 @@ export async function renderPdf(box, bytes, { width = 900, only = null } = {}) {
 		const page = await doc.getPage(n);
 		const base = page.getViewport({ scale: 1 });
 		const scale = width / base.width;
+		Object.assign(el.dataset, { w: base.width, h: base.height });
 		const vp = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
 		const c = document.createElement("canvas");
 		c.width = vp.width;
@@ -139,6 +140,8 @@ export async function renderPdf(box, bytes, { width = 900, only = null } = {}) {
 		if (wanted && !wanted.includes(n)) continue;
 		const el = document.createElement("div");
 		el.className = "page";
+		el.dataset.w = first.width; // in points
+		el.dataset.h = first.height;
 		el.dataset.n = n;
 		el.style.minHeight = `${(width * first.height) / first.width}px`;
 		box.append(el);

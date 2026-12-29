@@ -194,6 +194,7 @@ const canvas = new CanvasSessions({
 	broadcast: (m) => broadcast(m),
 	port: PORT,
 	styles,
+	texDir: path.join(settingsLib.APP_DIR, "latex"),
 });
 canvas.find = (id) => findSessionOrNull(id)?.s;
 // When the agent looks at a document, the app opens it in the side panel too.
@@ -234,7 +235,7 @@ function styleFor(s) {
 // Plan mode refuses anything that changes files or runs commands, whatever the rules say.
 const PLAN_BLOCKED = new Set(["edit", "delete", "move", "execute"]);
 AgentHost.autoPermission = (s, params) => {
-	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures|make_(slides|document|sheet|image)|saved_style|start_app)/i.test(params.toolCall?.title || ""))) return "plan";
+	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures|make_(slides|document|sheet|image)|saved_style|latex_template|start_app)/i.test(params.toolCall?.title || ""))) return "plan";
 	return settingsLib.matchRules(settings().permissionRules, params.toolCall);
 };
 // Autocompact: Vibe compacts by itself at each model's threshold, which the setting writes into Vibe's config

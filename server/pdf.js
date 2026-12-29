@@ -1,5 +1,6 @@
 // Makes PDFs for the agent's create_pdf tool: HTML and Markdown are printed by the headless browser,
 // LaTeX is compiled with the TeX installed on this computer. No libraries to install.
+import { withParts } from "./parts.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,13 +10,13 @@ import { renderMarkdown } from "../public/markdown.js";
 import { scratchTab } from "./docs.js";
 
 // Charts and slide sizes, for sources that use them (public/charts.js).
-const CHARTS = () => `<script>${fs.readFileSync(new URL("../public/charts.js", import.meta.url), "utf8")}</script>`;
+const CHARTS = () => `<script>${["charts", "drawing"].map((f) => fs.readFileSync(new URL(`../public/${f}.js`, import.meta.url), "utf8")).join("\n")}</script>`;
 const MM = 1 / 25.4;
 const SIZES = { a3: [297, 420], a4: [210, 297], a5: [148, 210], letter: [215.9, 279.4], legal: [215.9, 355.6], slides: [338.67, 190.5] };
 export const PDF_SIZES = Object.keys(SIZES);
 const FORMATS = { html: "html", htm: "html", md: "markdown", markdown: "markdown", tex: "latex" };
 const TEX_DIRS = process.platform === "darwin" ? ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"] : [];
-const texEnv = () => ({ ...process.env, PATH: [process.env.PATH, ...TEX_DIRS].filter(Boolean).join(path.delimiter) });
+export const texEnv = () => ({ ...process.env, max_print_line: "1000", PATH: [process.env.PATH, ...TEX_DIRS].filter(Boolean).join(path.delimiter) });
 
 // The look of a Markdown document in print. HTML sources bring their own styles.
 const PRINT_CSS = `
@@ -40,6 +41,7 @@ export function markdownPage(md, title = "") {
 
 // Relative images and styles are looked up in the source's folder. Goes first in <head>, before anything that uses it.
 export function withHead(html, dir, name, more = "") {
+	html = withParts(html);
 	const tag = more + (/<base\s/i.test(html) ? "" : `<base href="${esc(pathToFileURL(dir + path.sep).href)}">`) + (/<title[\s>]/i.test(html) ? "" : `<title>${esc(name)}</title>`);
 	const charset = /<meta[^>]+charset/i.test(html) ? "" : '<meta charset="utf-8">';
 	if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + charset + tag);
@@ -68,7 +70,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 	try {
 		// Opened as a file, not from the app's own address: scripts in the document can't reach the app.
 		const page = path.join(tmp, "document.html");
-		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out)), /class\s*=\s*["'][^"']*\b(chart|slide|poster|figure)\b/i.test(html) ? CHARTS() : ""));
+		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out)), /class\s*=\s*["'][^"']*\b(chart|slide|poster|figure|illustration)\b|#part-|data-link=/i.test(html) ? CHARTS() : ""));
 		return await scratchTab(browser, async ({ send, evalJs, goto }) => {
 			await send("Emulation.setEmulatedMedia", { media: "print" });
 			await goto(pathToFileURL(page).href);
@@ -84,7 +86,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 			if (own) {
 				const r = await send("Page.printToPDF", { paperWidth: own.w * MM, paperHeight: (own.h + (own.kind === "figure" ? 0.4 : 0)) * MM, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, printBackground: true, preferCSSPageSize: false, generateTaggedPDF: true, pageRanges: "1" });
 				fs.writeFileSync(file, Buffer.from(r.data, "base64"));
-				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : [])];
+				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : []), ...(await evalJs("window.__givernyDrawing?.check() || []"))];
 			}
 			const r = await send("Page.printToPDF", {
 				paperWidth: w * MM,
@@ -110,7 +112,8 @@ async function printHtml(browser, html, baseDir, file, o) {
 	}
 }
 
-function exec(cmd, args, cwd) {
+/** Runs a TeX program: { code, log }. Rejects with ENOENT when it is not installed. */
+export function exec(cmd, args, cwd) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(cmd, args, { cwd, env: texEnv(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
 		let log = "";
@@ -135,6 +138,15 @@ export function texErrors(log) {
 	const out = [];
 	for (let i = 0; i < lines.length && out.length < 24; i++) if (/^! |^.+\.(tex|sty|cls|bib):\d+: /.test(lines[i])) out.push(...lines.slice(i, i + 4).filter((l) => l.trim()));
 	return [...new Set(out)].join("\n") || lines.filter((l) => l.trim()).slice(-15).join("\n");
+}
+
+/** The TeX program a document needs: what a "% !TEX program" line says, else xelatex for documents that load fonts of the system. */
+export function engineOf(tex) {
+	const said = /^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)/im.exec(tex)?.[1]?.toLowerCase();
+	if (["pdflatex", "xelatex", "lualatex"].includes(said)) return said;
+	const code = tex.replace(/(^|[^\\])%.*$/gm, "$1");
+	if (/\\directlua|\{luacode\}/.test(code)) return "lualatex";
+	return /\\usepackage(\[[^\]]*\])?\{[^}]*\b(fontspec|unicode-math|polyglossia|xeCJK)\b/.test(code) ? "xelatex" : "pdflatex";
 }
 
 async function compileTex(source, out, engine) {
@@ -186,7 +198,7 @@ export async function createPdf(browser, a, cwd) {
 	if (!SIZES[pageSize]) throw new Error(`page_size must be one of ${PDF_SIZES.join(", ")}.`);
 	const margin = a.margin_mm === undefined ? undefined : Number(a.margin_mm);
 	if (margin !== undefined && !(margin >= 0 && margin <= 80)) throw new Error("margin_mm must be between 0 and 80.");
-	const engine = a.engine || "pdflatex";
+	const engine = a.engine || (format === "latex" ? engineOf(source ? fs.readFileSync(source, "utf8") : a.content) : "pdflatex");
 	if (!["pdflatex", "xelatex", "lualatex"].includes(engine)) throw new Error("engine must be pdflatex, xelatex or lualatex.");
 	fs.mkdirSync(path.dirname(out), { recursive: true });
 	// Made next to the target and moved over it at the end: a failed run leaves the old PDF as it was.

@@ -1,0 +1,25 @@
+% The look of the CV. The text is in main.tex.
+\usepackage[T1]{fontenc}
+\usepackage[a4paper, margin=20mm]{geometry}
+\usepackage[scaled=0.92]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\definecolor{accent}{HTML}{1F5E57}
+\setlength{\parindent}{0pt}
+\pagestyle{empty}
+\setcounter{secnumdepth}{0}
+\RedeclareSectionCommand[beforeskip=1.3em, afterskip=0.5em, font=\large\bfseries\color{accent}]{section}
+
+\newcommand{\name}[2]{{\Huge\bfseries\color{accent}#1\par}\vspace{0.3em}{\large\color{black!65}#2\par}}
+\newcommand{\contact}[1]{\vspace{0.4em}{\small #1\par}\vspace{0.6em}{\color{accent}\hrule height 1pt}}
+\newlength{\datewidth}\setlength{\datewidth}{32mm}
+\newlength{\textpart}\setlength{\textpart}{\dimexpr\textwidth-\datewidth-4mm\relax}
+% \entry{when}{what}{where}{details}
+\newcommand{\entry}[4]{\parbox[t]{\datewidth}{\raggedright\small\color{black!60}#1}\hspace{4mm}\parbox[t]{\textpart}{\raggedright\textbf{#2}\\{\small #3}\\#4}\par\vspace{0.7em}}
+% \skill{what}{details}
+\newcommand{\skill}[2]{\parbox[t]{\datewidth}{\raggedright\textbf{#1}}\hspace{4mm}\parbox[t]{\textpart}{\raggedright #2}\par\vspace{0.35em}}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}

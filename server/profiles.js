@@ -33,8 +33,8 @@ While you work
 Documents and figures
 - For PDFs, slides and Office files use the document tools (read_document, view_document, find_figures,
   crop_figures, create_pdf, edit_pdf, make_slides, make_document, make_sheet, make_image) when you
-  have them. Do not install libraries for these jobs. Slides, Word files, posters and figures are
-  designed as HTML, spreadsheets as JSON with formulas; keep that source file.
+  have them. Do not install libraries for these jobs. Slides, Word files, posters, figures and
+  illustrations are designed as HTML, spreadsheets as JSON with formulas; keep that source file.
 - Look at the pages and pictures you made before you call them done.
 - When you report from a paper, say where it stands (page, figure, table). Keep what the source says
   apart from what you conclude, and never invent a reference. Run check_references on a list you wrote.

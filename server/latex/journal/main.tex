@@ -1,0 +1,30 @@
+\documentclass[10pt, twocolumn]{article}
+\newcommand{\shorttitle}{Short title for the page head}
+\input{layout}
+
+\begin{document}
+\twocolumn[{%
+  \raggedright
+  {\LARGE\bfseries\color{accent} The title of the paper\par}
+  \vspace{0.8em}
+  {\large First Author\textsuperscript{1,*}, Second Author\textsuperscript{2}\par}
+  \vspace{0.4em}
+  {\small \textsuperscript{1}First institution, \textsuperscript{2}Second institution. \textsuperscript{*}Contact: \texttt{name@example.org}\par}
+  \vspace{1em}
+  {\color{accent}\hrule height 0.8pt}
+  \vspace{0.8em}
+  {\bfseries\color{accent}Abstract}\quad \input{sections/abstract}\par
+  \vspace{0.8em}
+  {\color{accent}\hrule height 0.8pt}
+  \vspace{1.6em}
+}]
+\thispagestyle{fancy}
+
+\input{sections/introduction}
+\input{sections/methods}
+\input{sections/results}
+\input{sections/discussion}
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+\end{document}

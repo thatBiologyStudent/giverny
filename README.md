@@ -33,7 +33,8 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 | `make_slides` | Makes a PowerPoint file whose text, tables and charts stay editable |
 | `make_document` | Makes a Word file with real headings, tables, footnotes and a table of contents |
 | `make_sheet` | Makes an Excel file with live formulas, number formats and charts |
-| `make_image` | Saves a figure or poster as PNG or JPEG at its real size, for example 180 mm wide at 300 dpi |
+| `make_image` | Saves an illustration, figure or poster as PNG or JPEG at its real size, for example 180 mm wide at 300 dpi, or as SVG |
+| `latex_template` | Starts a LaTeX paper, thesis, Beamer talk, letter or CV with hints where to write |
 | `saved_style` | Uses a look you saved earlier |
 | `pdf_info` | Page count and sizes, title, form fields |
 | `search_pubmed` | Searches PubMed by plain words or PubMed syntax |
@@ -47,13 +48,17 @@ You see the same document in the side panel, and it is redrawn when the file cha
 ## Canvas: make something and point at what to change
 
 The third tab next to Work and Code is for things you want to look at: a web app, a slide deck, a document, a spreadsheet, a
-poster or a figure for a paper. Say what you want; the preview fills the window and the chat sits beside it.
+poster, a figure for a paper, a scientific illustration or a LaTeX paper. Say what you want; the preview fills the window and the chat sits beside it.
 
 - **Comment on the preview.** Click something, or draw a box around it, and write what should change. The agent gets
   the exact place. Small text changes and single spreadsheet cells you can change yourself, right there.
 - **Versions.** Every round is kept. Look at an older one, or go back to it.
 - **Run it.** Start, restart and stop an app with a button, and see it at phone and tablet width.
-- **Export** to PowerPoint, Word, Excel, PDF or PNG. Posters (A0 to A4) and figures keep their real size on paper.
+- **Illustrations** from 77 ready-made parts (cells, molecules, lab equipment, organisms, organs), with arrows that connect
+  themselves. Click a part to change its color.
+- **LaTeX** papers, theses, letters, CVs and Beamer slides. The agent looks after template and layout; you write beside the
+  typeset pages, or click a paragraph in the PDF and change it there. Bring your own template or start from one of six.
+- **Export** to PowerPoint, Word, Excel, PDF, PNG or SVG. Posters (A0 to A4) and figures keep their real size on paper.
 - **Save the style** of something you like and start the next project with it.
 
 What a Work or Code chat makes gets an **Open in canvas** button. You don't have to use it:
@@ -147,7 +152,7 @@ The switch at the top of the sidebar picks a space.
 - **Code** works in a project folder. Sessions are grouped by project.
 - **Work** is a plain chat without access to your files or shell. Web search and your Mistral connectors stay on, so
   it can look through your Le Chat conversations once that connector is connected.
-- **Canvas** makes web apps, slides, documents, spreadsheets, posters and figures next to a large preview. Each project gets its own folder in
+- **Canvas** makes web apps, slides, documents, spreadsheets, posters, figures, illustrations and LaTeX next to a large preview. Each project gets its own folder in
   `~/.giverny/canvas`, and the agent has the same tools and approvals as in Code. Chats opened from Work or Code with
   **Open in canvas** (or `/canvas`) keep their files where they are.
 
@@ -160,6 +165,13 @@ How the canvas works:
 - Spreadsheets come from a small JSON file with rows, formulas, styles and charts. Giverny calculates about 150 of Excel's
   functions for the preview; others go into the file unchanged and show as ƒ until Excel works them out. An Excel file you
   already have is not edited in place: the agent reads it and makes a new one.
+- Illustrations are SVG in an HTML page. Giverny brings the parts, draws the arrows and reports overlapping or cut-off text,
+  arrows that lead nowhere and arrows that cross a label. Whether the picture is right is for you to check. SVG files
+  open in Illustrator and Inkscape with every part as its own group; the parts also work in slides, documents and posters.
+- LaTeX needs MacTeX, TeX Live or MiKTeX. The document is typeset again on every save; after a mistake you keep seeing the
+  last good version and get the file and line. Clicks on the page are matched to the source with SyncTeX, which finds the
+  paragraph, not the word. What TeX writes stays in `~/.giverny/latex`; `main.pdf` or a ZIP of the sources (for Overleaf or
+  a journal) comes into the project when you export. Older versions have no preview until you go back to them.
 - Error bars appear in figures, posters and PDFs, but not in PowerPoint charts.
 - Saved styles are in `~/.giverny/styles`: the CSS, an example of the markup and the pictures used. Backups include them.
 - Previews run on your machine, on an address of their own, separate from Giverny's window. An app you
@@ -240,8 +252,8 @@ The document tools are on by default (Settings → Browser → Document tools).
   the file, but covered or replaced words are only hidden: it is **not a redaction tool**. Password-protected PDFs
   are refused, and form fields take Western European characters only.
 - Scans hold no text, so the agent looks at them with `view_document`.
-- In plan mode, `create_pdf`, `edit_pdf`, `crop_figures`, `make_slides`, `make_document`, `make_sheet`, `make_image` and
-  `saved_style` (it can copy pictures into the project) are refused.
+- In plan mode, `create_pdf`, `edit_pdf`, `crop_figures`, `make_slides`, `make_document`, `make_sheet`, `make_image`,
+  `latex_template` and `saved_style` (it can copy pictures into the project) are refused.
 
 ### Settings
 
@@ -358,6 +370,8 @@ server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX comp
 server/office.js    make_slides, make_document and make_image: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
 server/sheets.js    make_sheet: JSON → .xlsx and the preview page; formulas.js calculates
 server/styles.js    saved styles
+server/latex.js     LaTeX in the canvas: typesetting, errors, page to source and back, starters (server/latex/)
+server/parts.js     the ready-made parts for illustrations; public/drawing.js draws arrows, checks and exports SVG
 server/canvas.js    preview servers of the canvas: files, live reload, the started app behind a proxy
 server/canvas-sessions.js  what a chat's canvas shows, comments, export
 server/versions.js  the versions of canvas projects

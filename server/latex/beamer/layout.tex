@@ -1,0 +1,46 @@
+% The look of the slides. The text is in main.tex and sections/.
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.95]{helvet}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+
+\definecolor{accent}{HTML}{1F5E57}
+\definecolor{ink}{HTML}{1B2A27}
+\definecolor{soft}{HTML}{EAF3F0}
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=9mm, text margin right=9mm}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=accent}
+\setbeamercolor{frametitle}{fg=accent}
+\setbeamercolor{block title}{bg=accent, fg=white}
+\setbeamercolor{block body}{bg=soft, fg=ink}
+\setbeamerfont{frametitle}{size=\Large, series=\bfseries}
+\setbeamerfont{title}{size=\huge, series=\bfseries}
+\setbeamertemplate{itemize items}{\textcolor{accent}{\rule[0.35ex]{0.9ex}{0.9ex}}}
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamertemplate{frametitle}{\vspace{5mm}\insertframetitle\par\vspace{-1mm}}
+\setbeamertemplate{footline}{%
+  \hspace{9mm}{\scriptsize\color{ink!55}\insertshortauthor\ \textbullet\ \insertshorttitle\hfill\insertframenumber\hspace{9mm}}\vspace{4mm}}
+\setbeamertemplate{title page}{%
+  \vfill
+  {\usebeamerfont{title}\color{accent}\inserttitle\par}
+  \vspace{2mm}
+  {\large\insertsubtitle\par}
+  \vspace{7mm}{\color{accent}\rule{22mm}{1.6pt}\par}\vspace{5mm}
+  {\insertauthor\par}\vspace{1mm}
+  {\small\color{ink!65}\insertinstitute\par\insertdate\par}
+  \vfill}
+% A slide in the main colour before each section
+\AtBeginSection{{%
+  \setbeamercolor{background canvas}{bg=accent}
+  \begin{frame}[plain, noframenumbering]
+    \color{white}\Huge\bfseries\insertsection
+  \end{frame}}}
+\graphicspath{{figures/}}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}

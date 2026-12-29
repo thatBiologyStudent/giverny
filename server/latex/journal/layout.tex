@@ -1,0 +1,33 @@
+% The look of the document. The text is in main.tex and sections/.
+\usepackage[T1]{fontenc}
+\usepackage[a4paper, margin=17mm, top=20mm, bottom=22mm, columnsep=7mm]{geometry}
+\usepackage{newtxtext}
+\usepackage{amsmath}
+\usepackage{newtxmath}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[font=small, labelfont=bf, labelsep=period]{caption}
+\usepackage[numbers, sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{23527C}
+\titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.2em}{0.35em}
+\titlespacing*{\subsection}{0pt}{0.9em}{0.25em}
+\setlist{itemsep=0.1em, topsep=0.3em}
+\graphicspath{{figures/}}
+\hypersetup{colorlinks, allcolors=accent}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape\shorttitle}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}

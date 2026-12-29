@@ -13,11 +13,11 @@
 		ready(() => {
 			const deck = slidesOf().length > 0;
 			const doc = !deck && document.body.classList.contains("document");
-			const paper = !deck && !doc && document.body.matches(".poster, .figure");
+			const paper = !deck && !doc && document.body.matches(".poster, .figure, .illustration");
 			tell({ type: "page", kind: deck ? "slides" : doc ? "document" : paper ? "poster" : "page", title: document.title, path: location.pathname + location.search + location.hash, count: slidesOf().length });
 			if (paper) {
 				const st = document.createElement("style");
-				st.textContent = "html { background: #7c8a86 !important; } body.poster, body.figure { margin: 24px auto !important; box-shadow: 0 4px 22px rgba(0,0,0,.28); }";
+				st.textContent = "html { background: #7c8a86 !important; } body.poster, body.figure, body.illustration { margin: 24px auto !important; box-shadow: 0 4px 22px rgba(0,0,0,.28); }";
 				document.head.append(st);
 				const fit = () => {
 					const wide = ((window.__givernyPaper?.()?.w || 210) / 25.4) * 96;
@@ -101,7 +101,9 @@
 	const describe = (el) => {
 		if (cell(el)) return { ...cell(el), tag: "td", sel: "", text: clean(el.dataset.cell ? el.textContent : "") };
 		const st = getComputedStyle(el);
-		return { sel: css(el), tag: el.tagName.toLowerCase(), chart: el.classList.contains("chart"), text: clean(el.innerText || el.getAttribute("alt") || el.getAttribute("aria-label")), html: viewer ? "" : bare(el), size: `${el.offsetWidth || Math.round(el.getBoundingClientRect().width)}×${el.offsetHeight || Math.round(el.getBoundingClientRect().height)} px, ${st.fontSize}, ${st.color}` };
+		const pic = el.closest("svg") && el.tagName !== "svg" && !el.closest(".chart") ? el : null;
+		const paint = !pic || !pic.id || pic.tagName === "g" ? null : pic.tagName === "use" ? ["color", st.color] : st.fill !== "none" ? ["fill", st.fill] : ["stroke", st.stroke];
+		return { ...(pic ? { part: pic.dataset.link ? "the arrow" : pic.id || (pic.getAttribute("href") || "").replace("#part-", "") } : {}), ...(paint ? { id: pic.id, prop: paint[0], color: paint[1] } : {}), sel: css(el), tag: el.tagName.toLowerCase(), chart: el.classList.contains("chart"), text: clean(el.innerText || el.getAttribute("alt") || el.getAttribute("aria-label")), html: viewer ? "" : bare(el), size: `${el.offsetWidth || Math.round(el.getBoundingClientRect().width)}×${el.offsetHeight || Math.round(el.getBoundingClientRect().height)} px, ${st.fontSize}, ${st.color}` };
 	};
 	const place = (x, y) => {
 		const list = viewer ? [...document.querySelectorAll(".page, section.docx")] : slidesOf();
@@ -111,12 +113,37 @@
 		});
 		if (i < 0) return {};
 		const b = list[i].getBoundingClientRect();
-		return { page: i + 1, of: list.length, unit: viewer ? "page" : "slide", at: { x: Math.round(((x - b.left) / b.width) * 100), y: Math.round(((y - b.top) / b.height) * 100) } };
+		return { page: i + 1, of: list.length, unit: viewer ? "page" : "slide", at: { x: Math.round(((x - b.left) / b.width) * 100), y: Math.round(((y - b.top) / b.height) * 100) }, ...(list[i].dataset.w ? { pt: { x: ((x - b.left) / b.width) * list[i].dataset.w, y: ((y - b.top) / b.height) * list[i].dataset.h } } : {}) };
+	};
+	// In a drawing: the label, part or named group under the pointer. An arrow's head and label stand for the arrow.
+	const inDrawing = (el, x, y) => {
+		const svg = el?.closest("svg");
+		if (!svg || viewer || svg.closest(".chart")) return null;
+		if (el.__link) return el.__link;
+		return el.closest("text, use") || near(svg, x, y) || (el === svg ? svg : el.closest("[id]:not(svg)") || el);
+	};
+	// Gaps between letters and thin arrows are hard to hit exactly.
+	const near = (svg, x, y) => {
+		for (const t of svg.querySelectorAll("text:not([aria-hidden])")) {
+			const b = t.getBoundingClientRect();
+			if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return t.__link || t;
+		}
+		for (const l of svg.querySelectorAll("path[data-link]")) {
+			const b = l.getBoundingClientRect();
+			if (x < b.left - 6 || x > b.right + 6 || y < b.top - 6 || y > b.bottom + 6) continue;
+			const len = l.getTotalLength();
+			const m = l.getScreenCTM();
+			for (let i = 0; i <= 60; i++) {
+				const p = l.getPointAtLength((len * i) / 60).matrixTransform(m);
+				if (Math.hypot(p.x - x, p.y - y) < 7) return l;
+			}
+		}
+		return null;
 	};
 	const under = (x, y) => {
 		let el = document.elementsFromPoint(x, y).find((e) => e !== shade && e !== mark && !shade?.contains(e));
 		// Whole pictures and charts, not the lines they are drawn with.
-		el = el?.closest(".chart") || el?.closest("td[data-cell]") || el?.closest("svg") || el;
+		el = el?.closest(".chart") || el?.closest("td[data-cell]") || inDrawing(el, x, y) || el?.closest("svg") || el;
 		return !el || el === document.documentElement ? document.body : el;
 	};
 	// Pages of a PDF are pictures without parts: there the spot around the pointer counts.
@@ -166,14 +193,14 @@
 				}
 				const r = el.getBoundingClientRect();
 				show(r);
-				const own = [...el.childNodes].every((n) => n.nodeType === 3) && clean(el.textContent);
-				return tell({ type: "picked", rect: rectOf(r), path: location.pathname + location.search, ...place(e.clientX, e.clientY), item: describe(el), ...(own && !viewer ? { edit: el.textContent } : {}) });
+				const own = el.__text || ([...el.childNodes].every((n) => n.nodeType === 3) && clean(el.textContent));
+				return tell({ type: "picked", rect: rectOf(r), path: location.pathname + location.search, ...place(e.clientX, e.clientY), item: describe(el), ...(own && !viewer ? { edit: el.__text || el.textContent } : {}) });
 			}
 			show(b);
 			const inside = [];
 			for (const el of document.body.querySelectorAll("*")) {
 				if (flat(el)) continue;
-				if (["SCRIPT", "STYLE", "BR"].includes(el.tagName) || el.closest("svg") !== null && el.tagName !== "svg") continue;
+				if (["SCRIPT", "STYLE", "BR"].includes(el.tagName) || el.closest("svg") !== null && el.tagName !== "svg" && (el.closest(".chart") || !el.matches("use, text, path[data-link], g[id]") || el.__link)) continue;
 				const r = el.getBoundingClientRect();
 				// Counts when most of it lies in the box.
 				const w = Math.min(r.right, b.left + b.width) - Math.max(r.left, b.left);

@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { htmlKind, insideOf, isSheet, startCommand, viewables } from "./canvas.js";
 import { capturePage, createDocument, createImage, createSheet, createSlides } from "./office.js";
+import { Latex, copyStarter, errorText, isTex, STARTER_NAMES, texRoot } from "./latex.js";
+import { partsList } from "./parts.js";
 import { createPdf } from "./pdf.js";
 import { SHEET_HOWTO, readSheets, setCell, sheetPage } from "./sheets.js";
 
@@ -25,7 +27,27 @@ export const PAPER_HOWTO = `Posters and figures are one HTML file at their real 
 - Poster: <body class="poster" data-size="a0 portrait"> (a0 to a4, portrait or landscape, or "36x48 in"). The page has exactly that size and what runs over is cut off, so lay it out with a grid that fills it. On A0: title 85 pt or more, headings 44 to 54, text 28 to 36, captions 22. Few words, large figures, one clear message.
 - Figure: <body class="figure" data-width="180"> (mm; journals often want 85 to 90 for one column, 170 to 180 for two), as tall as its content. Text 6 to 8 pt in a sans-serif font, panel letters a, b, c in 9 pt bold, lines 0.5 to 1 pt, no title inside.
 - Charts: <div class="chart" style="height:60mm" data-chart='{"type":"column","labels":["WT","KO"],"series":[{"name":"Growth","values":[4,1.5],"errors":[0.5,0.3]}],"yTitle":"OD600"}'></div>, types column, bar, line, area, pie, doughnut, scatter; errors draws error bars, one number or [below, above] a value; more keys: xTitle, stacked, showValues, legend, colors. For other plots (box plots, heat maps, volcano plots, diagrams) write inline SVG, or a script that draws SVG from the data. Say in the caption or to the user what error bars show, and never invent data.`;
+export const DRAWING_HOWTO = `Illustrations (pathways, workflows, set-ups, graphical abstracts, diagrams) are one HTML file with <body class="illustration" data-width="180"> (width in mm) and in it exactly one <svg viewBox="0 0 1200 700">. The same SVG also works inside slides, documents, posters and figures.
+- Plan first: what is the one message, which 3 to 8 things show it, in which order does the eye go? Put them on a grid of equal columns or rows, with generous space, and only then write the SVG.
+- Ready-made parts: <use id="mouse1" href="#part-mouse" x="80" y="200" width="200" height="100"/>. They scale without distortion; color="#7a9e87" changes the main colour. Use a part whenever one fits, at sizes true to the story, and draw other things from simple shapes in the same look: flat fill, dark outline of 2, a slightly darker shade at the bottom. Names with their width x height:
+${partsList()}
+- Arrows find their own ends: <path data-link="mouse1 tube1"/> goes from one id to the other. Options: data-head="arrow|bar|dot|both|none" (bar = inhibits), data-curve="40" (bends; negative the other way), data-route="elbow", data-label="isolate", data-label-size="22", stroke, stroke-width, stroke-dasharray. Never work out arrow coordinates yourself.
+- Text: <text x="600" y="340" text-anchor="middle" font-size="24" data-width="220" data-valign="middle">wraps by itself</text>. In a drawing 1200 wide and 180 mm across, 24 is about 10 pt; go no lower than 16. Labels go below or beside things, all in the same place, never on them. Subscripts: write CO₂.
+- Give every part, box and label an id that says what it is: the user can click it and change its text or colour.
+- Few colours: one main colour, one accent, greys. The same thing keeps the same colour. White background, no shadows, no gradients, no title inside unless asked.
+- Look at the result and read the list of problems that comes with it; fix overlaps, crossing arrows and cramped corners until it is clean.`;
+export const LATEX_HOWTO = `LaTeX: you take care of the template and the layout, the user writes the text.
+- Start from what the user gives you: their own template, a saved style, or the files of a journal or university (unpack them into the project and keep their class and structure untouched). Otherwise call latex_template and copy a starter: ${Object.entries(STARTER_NAMES).map(([k, v]) => `${k} (${v})`).join("; ")}. For a certain journal without its files: use its class when TeX has it (IEEEtran, elsarticle, revtex4-2, llncs, acmart), else say where the official template is found and use a starter meanwhile. Never write an imitation of an official template and call it that.
+- Keep the look in layout.tex and the text in files of its own (sections/, chapters/), so the user finds only text there. main.tex is the document.
+- The user's sentences are theirs: do not write, shorten or reword them unless asked. Where text is missing, put \\writehere{a hint what belongs here}; the starters define it. Read a file again before you change it: the user writes in these files too.
+- Set your own choices in the preamble once, with commands and styles, not by hand at each place: no \\\\ to end paragraphs, no \\vspace to repair a page, no \\bigskip between paragraphs. Tables with booktabs, no vertical lines. Label and \\ref everything that is mentioned.
+- Beamer: [aspectratio=169]; the title of a slide says its point; at most five short lines or one figure; steps (\\pause, <2->) only when they help; nothing smaller than \\small.
+- Figures: \\includegraphics from figures/. A figure or illustration you design as HTML becomes a PDF for LaTeX with create_pdf. Plots straight from data: pgfplots.
+- References in references.bib: look papers up with search_pubmed and read_pubmed (they give BibTeX), check the file with check_references. Never invent an entry.
+- pdflatex by default. For fonts of the system put "% !TEX program = xelatex" on the first line.`;
 const HOW = {
+	latex: `Make a LaTeX document or Beamer slides, with main.tex as the document.\n${LATEX_HOWTO}\nThe user sees the typeset PDF; it is typeset again whenever a file is saved, so there is no need to run LaTeX yourself. show_page main.tex gives you its pages, errors and warnings: fix every error and every overfull line. The user can write in the source beside the preview, and exports a PDF or the sources with a button.`,
+	illustration: `Draw an illustration in illustration.html.\n${DRAWING_HOWTO}\nThe user exports it as SVG, PDF or picture with a button; call make_image only when they ask for the file.`,
 	sheet: `Build a spreadsheet in table.sheet.json.\n${SHEET_HOWTO}\nThe user exports it to Excel or PDF with a button and can change cells in the preview; read the file again before you edit it. Call make_sheet only when they ask for the file.`,
 	poster: `Design a poster in poster.html.\n${PAPER_HOWTO}\nThe user exports it to PDF or as a picture with a button.`,
 	figure: `Make a figure for a paper in figure.html.\n${PAPER_HOWTO}\nThe user exports it to PDF or as a picture (300 or 600 dpi) with a button; call make_image only when they ask for the file.`,
@@ -52,6 +74,7 @@ export function commentsText(comments, file) {
 	const thing = (i) => i.cell ? `cell${/:/.test(i.cell) ? "s" : ""} ${clip(i.cell, 80)}${i.raw ? `, now ${clip(i.raw, 200)}` : ""}${i.text && i.text !== i.raw ? `, shown as “${clip(i.text, 80)}”` : ""}` : `${i.chart ? "chart" : `<${clip(i.tag, 20)}>`} at ${clip(i.sel, 300)}${i.text ? `, text “${clip(i.text, 160)}”` : ""}${i.size ? ` (${clip(i.size, 80)})` : ""}${i.html ? `\n     ${clip(i.html, 700)}` : ""}`;
 	const list = comments.slice(0, 30).map((c, n) => {
 		const spot = [c.file || file || "the app", c.path && !c.file ? `page ${clip(c.path, 200)}` : "", c.page ? `${c.unit === "page" ? "page" : "slide"} ${c.page} of ${c.of}` : "", c.at ? `${c.at.x}% from the left, ${c.at.y}% from the top` : ""].filter(Boolean).join(", ");
+		if (c.source?.file) return `${n + 1}. ${clip(c.text, 2000)}\n   Where: ${spot}\n   Source: ${clip(c.source.file, 300)}, line ${Number(c.source.line) || 1}${c.area ? " (the middle of the marked area)" : ""}:\n     ${String(c.source.text || "").slice(0, 1500).split("\n").join("\n     ")}`;
 		const about = c.area ? `the marked area${c.items?.length ? `, which holds:\n   ${c.items.map((i) => `- ${thing(i)}`).join("\n   ")}` : ""}` : c.item ? thing(c.item) : "this place";
 		return `${n + 1}. ${clip(c.text, 2000)}\n   Where: ${spot}\n   What: ${about}`;
 	});
@@ -59,8 +82,9 @@ export function commentsText(comments, file) {
 }
 
 export class CanvasSessions {
-	constructor({ canvas, dir, workDir, state, saveState, browser, broadcast, port, styles }) {
+	constructor({ canvas, dir, workDir, state, saveState, browser, broadcast, port, styles, texDir }) {
 		Object.assign(this, { canvas, dir, workDir, state, saveState, browser, broadcast, port, styles });
+		this.latex = new Latex(texDir, (root) => broadcast({ kind: "canvas", what: "latex", root }));
 		state.canvas ||= {};
 		canvas.on("app", (p) => broadcast({ kind: "canvas", what: "app", root: p.root, app: { ...p.app, log: undefined } }));
 		canvas.on("files", (p) => broadcast({ kind: "canvas", what: "files", root: p.root }));
@@ -109,7 +133,7 @@ export class CanvasSessions {
 			const full = path.resolve(s.cwd, v);
 			const rel = path.relative(s.cwd, full).split(path.sep).join("/");
 			if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !insideOf(s.cwd, rel)) return;
-			for (const f of [rel, rel.replace(/\.pptx$/i, ".slides.html"), rel.replace(/\.docx$/i, ".document.html"), rel.replace(/\.docx$/i, ".document.md"), rel.replace(/\.xlsx$/i, ".sheet.json")]) {
+			for (const f of [rel, rel.replace(/\.pptx$/i, ".slides.html"), rel.replace(/\.docx$/i, ".document.html"), rel.replace(/\.docx$/i, ".document.md"), rel.replace(/\.xlsx$/i, ".sheet.json"), rel.replace(/\.svg$/i, ".html"), rel.replace(/\.pdf$/i, ".tex")]) {
 				try {
 					if (fs.statSync(path.join(s.cwd, f)).isFile()) out.add(f);
 				} catch {}
@@ -120,7 +144,7 @@ export class CanvasSessions {
 			if (u?.sessionUpdate !== "tool_call" && u?.sessionUpdate !== "tool_call_update") continue;
 			for (const c of u.content || []) {
 				add(c?.path);
-				add(/^(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g))\b/.exec(c?.content?.text || "")?.[1]);
+				add(/^(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g|svg))\b/.exec(c?.content?.text || "")?.[1]);
 			}
 			for (const l of u.locations || []) add(l?.path);
 			const raw = u.rawInput && typeof u.rawInput === "object" ? u.rawInput : {};
@@ -174,7 +198,9 @@ export class CanvasSessions {
 			file = (mine.find((i) => /^index\.html?$/i.test(i.path)) || mine[0] || items.find((i) => i.source) || items[0])?.path || "";
 		}
 		const v = this.#versions(s);
+		const kind = items.find((i) => i.path === file)?.kind;
 		return {
+			...(kind === "latex" ? { latex: this.latex.state(s.cwd, file) } : {}),
 			sessionId: s.sessionId,
 			root: path.resolve(s.cwd),
 			kind: e.kind || "",
@@ -199,8 +225,9 @@ export class CanvasSessions {
 			case "open": {
 				let file = b.path ? path.relative(root, path.resolve(root, String(b.path))).split(path.sep).join("/") : undefined;
 				if (file !== undefined) fileOf(file);
+				if (file && isTex(file)) file = texRoot(root, file) || file; // a part of a document: the whole of it
 				// A made file opens as the design it came from: that is what can be changed.
-				for (const [from, to] of [[/\.pptx$/i, ".slides.html"], [/\.docx$/i, ".document.html"], [/\.docx$/i, ".document.md"], [/\.xlsx$/i, ".sheet.json"], [/\.(pptx|docx|pdf|png|jpe?g)$/i, ".html"], [/\.(docx|pdf)$/i, ".md"]]) {
+				for (const [from, to] of [[/\.pptx$/i, ".slides.html"], [/\.docx$/i, ".document.html"], [/\.docx$/i, ".document.md"], [/\.xlsx$/i, ".sheet.json"], [/\.(pptx|docx|pdf|png|jpe?g|svg)$/i, ".html"], [/\.(docx|pdf)$/i, ".md"], [/\.pdf$/i, ".tex"]]) {
 					if (!file || !b.source || !from.test(file)) continue;
 					const src = file.replace(from, to);
 					if (!fs.existsSync(path.join(root, src))) continue;
@@ -253,6 +280,29 @@ export class CanvasSessions {
 				if (!s.busy) this.#save(s, `${clip(b.sheet, 30)}!${clip(b.cell, 12)}: ${clip(b.value, 40) || "emptied"}`);
 				return { ok: true };
 			}
+			// LaTeX: the source behind a place on a page, a changed paragraph, and the page of a source line.
+			case "locate":
+				fileOf(b.path);
+				return { source: await this.latex.locate(root, b.path, Number(b.page) || 1, Number(b.x) || 0, Number(b.y) || 0) };
+			case "find":
+				fileOf(b.path);
+				return { spot: await this.latex.find(root, b.path, String(b.file || ""), Number(b.line) || 1) };
+			case "lines": {
+				const full = fileOf(b.path);
+				const next = replaceLines(fs.readFileSync(full, "utf8"), Number(b.from), String(b.was ?? ""), String(b.text ?? ""));
+				if (next === null) throw fail("This text has changed in the file meanwhile. Click it again.", 409);
+				fs.writeFileSync(full, next);
+				if (!s.busy) this.#save(s, `Text: ${clip(b.text, 60)}`);
+				return { ok: true };
+			}
+			case "color": {
+				const full = fileOf(b.path);
+				const next = setColor(fs.readFileSync(full, "utf8"), String(b.id || ""), b.prop, String(b.color || ""));
+				if (next === null) throw fail("This can't be recolored directly here.", 409);
+				fs.writeFileSync(full, next);
+				if (!s.busy) this.#save(s, `Color of ${clip(b.id, 40)}`);
+				return { ok: true };
+			}
 			case "save-style":
 				return this.styles.save(b.name, root, String(b.path || ""));
 			case "file": {
@@ -279,6 +329,25 @@ export class CanvasSessions {
 	async #export(s, full, to, dpi) {
 		const root = path.resolve(s.cwd);
 		const rel = path.relative(root, full);
+		if (isTex(full)) {
+			const stem = full.replace(/\.\w+$/, "");
+			let files = [];
+			let notes = [];
+			if (to === "zip") {
+				const n = await this.latex.zip(root, rel, `${stem}.zip`);
+				files = [`${stem}.zip`];
+				notes = [`${n.files} files. They open in Overleaf and in any TeX editor.`];
+			} else if (to === "pdf") {
+				const d = await this.latex.build(root, rel);
+				if (d.status !== "ok") throw fail(`LaTeX failed: ${errorText(d.errors).slice(0, 400)}`);
+				fs.copyFileSync(d.pdf, `${stem}.pdf`);
+				files = [`${stem}.pdf`];
+				notes = d.notes;
+			} else throw fail("Unknown format.");
+			files = files.map((f) => path.relative(root, f).split(path.sep).join("/"));
+			if (this.#shared(s)) this.set(s.sessionId, { exports: [...new Set([...(this.entry(s.sessionId)?.exports || []), ...files])].slice(-100) });
+			return { files, notes };
+		}
 		if (!isHtml(full) && !isMd(full) && !isSheet(full)) throw fail("Only what is made here can be exported.");
 		const kind = isSheet(full) ? "sheet" : isMd(full) ? "document" : htmlKind(fs.readFileSync(full, "utf8"));
 		const base = full.replace(/\.[^.]+$/, "").replace(/\.(slides|document|sheet)$/, "");
@@ -291,10 +360,10 @@ export class CanvasSessions {
 				const book = readSheets(fs.readFileSync(full, "utf8"), path.dirname(full));
 				({ file: files, notes } = await createPdf(this.browser, { content: sheetPage(book, { print: true }), format: "html", output: `${base}.pdf`, landscape: book.sheets.some((x) => x.landscape), margin_mm: 12 }, root));
 			} else throw fail("Unknown format.");
-		} else if (to === "png" && (kind === "poster" || kind === "figure")) {
-			const r = await createImage(this.browser, { ...a, output: `${base}.png`, dpi: Number(dpi) || 300 }, root);
+		} else if (to === "svg" || (to === "png" && /^(poster|figure|illustration)$/.test(kind))) {
+			const r = await createImage(this.browser, { ...a, output: `${base}.${to}`, dpi: Number(dpi) || 300 }, root);
 			files = r.files;
-			notes = [`${r.width} x ${r.height} pixels, ${r.dpi} dpi.`, ...r.notes];
+			notes = r.vector ? r.notes : [`${r.width} x ${r.height} pixels, ${r.dpi} dpi.`, ...r.notes];
 		} else if (to === "pptx") ({ file: files, notes } = await createSlides(this.browser, { ...a, output: `${base}.pptx` }, root));
 		else if (to === "docx") ({ file: files, notes } = await createDocument(this.browser, { ...a, output: `${base}.docx` }, root));
 		else if (to === "pdf") ({ file: files, notes } = await createPdf(this.browser, { ...a, output: `${base}.pdf`, ...(kind === "slides" ? { page_size: "slides" } : { page_numbers: kind === "document" }) }, root));
@@ -324,7 +393,7 @@ export class CanvasSessions {
 		let rel = String(a.path || "").replace(/^https?:\/\/[^/]+\/?/, "");
 		const running = p.app.status === "running";
 		const how = startCommand(root);
-		const asFile = rel && /\.(html?|md|svg|png|jpe?g|gif|webp|sheet\.json)$/i.test(rel);
+		const asFile = rel && /\.(html?|md|svg|png|jpe?g|gif|webp|sheet\.json|tex)$/i.test(rel);
 		if (asFile) {
 			rel = path.relative(root, path.resolve(root, rel)).split(path.sep).join("/");
 			const full = insideOf(root, rel);
@@ -336,12 +405,21 @@ export class CanvasSessions {
 			if (!rel) throw new Error("There is no page in this folder yet.");
 		}
 		const app = running && !asFile;
+		if (!app && isTex(rel)) {
+			rel = texRoot(root, rel);
+			if (!rel) throw new Error("This file is a part of a document, and no file with \\documentclass takes it in.");
+		}
 		for (const id of this.#sessionsIn(root)) this.set(id, app ? { app: true, file: "" } : { file: rel, app: false });
 		this.broadcast({ kind: "canvas", what: "show", root });
+		if (!app && isTex(rel)) {
+			const d = await this.latex.build(root, rel);
+			if (d.status !== "ok") throw new Error(`${d.status === "missing" ? "" : `${rel} could not be typeset${fs.existsSync(d.pdf) ? "; the user still sees the last good version" : ""}.\n`}${errorText(d.errors)}${d.status === "missing" ? " The user can install MacTeX, TeX Live or MiKTeX. Without it nothing can be shown; offer slides or a document as HTML instead." : ""}`);
+			return { latex: true, pdf: d.pdf, name: rel, notes: d.notes };
+		}
 		const sheet = !app && isSheet(rel);
 		const url = app ? p.url(rel) : `${p.url(rel)}?__giverny_file${sheet ? "&__giverny_print" : ""}`; // all sheets under each other
 		const r = await capturePage(this.browser, url, { width: Math.min(1920, Math.max(320, Number(a.width) || 1280)), height: Number(a.width) && Number(a.width) < 600 ? 844 : 800, from: Math.max(1, Number(a.slide) || 1) });
-		return { ...r, notes: sheet ? readSheets(fs.readFileSync(insideOf(root, rel), "utf8"), path.dirname(insideOf(root, rel))).notes : [], name: app ? `the app at /${rel}` : rel, url: app ? p.url(rel) : p.url(rel) };
+		return { ...r, notes: !sheet ? r.notes : readSheets(fs.readFileSync(insideOf(root, rel), "utf8"), path.dirname(insideOf(root, rel))).notes, name: app ? `the app at /${rel}` : rel, url: app ? p.url(rel) : p.url(rel) };
 	}
 	/** Stops a running app and waits until it is gone. */
 	async stopped(p) {
@@ -364,6 +442,36 @@ export class CanvasSessions {
 		this.broadcast({ kind: "canvas", what: "show", root: p.root });
 		return { p };
 	}
+}
+
+/** Puts new text in place of a block of lines that begins at line from, or where it stands now. Null when it is not there exactly once. */
+export function replaceLines(source, from, was, text) {
+	if (!was.trim()) return null;
+	const lines = source.split("\n");
+	const old = was.split("\n");
+	const at = (i) => old.every((l, k) => lines[i + k] === l);
+	let i = from - 1;
+	if (!at(i)) {
+		const hits = lines.flatMap((_, n) => (at(n) ? [n] : []));
+		if (hits.length !== 1) return null;
+		i = hits[0];
+	}
+	lines.splice(i, old.length, ...text.replace(/\r/g, "").replace(/\s+$/, "").split("\n"));
+	return lines.join("\n");
+}
+
+/** Gives the element with this id a colour (color, fill or stroke), in its style. Null when it is not there exactly once. */
+export function setColor(source, id, prop, color) {
+	if (!["color", "fill", "stroke"].includes(prop) || !/^#[0-9a-f]{6}$/i.test(color) || !id) return null;
+	const re = new RegExp(`<[a-zA-Z]+\\b(?:[^>"']|"[^"]*"|'[^']*')*?\\sid\\s*=\\s*["']${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'](?:[^>"']|"[^"]*"|'[^']*')*>`, "g");
+	const hits = [...source.matchAll(re)];
+	if (hits.length !== 1) return null;
+	const tag = hits[0][0];
+	const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
+	const rest = (style?.[1] ?? style?.[2] ?? "").split(";").map((x) => x.trim()).filter((x) => x && x.split(":")[0].trim().toLowerCase() !== prop);
+	const bare = (style ? tag.replace(style[0], "") : tag).replace(new RegExp(`\\s${prop}\\s*=\\s*(?:"[^"]*"|'[^']*')`), "");
+	const next = bare.replace(/\s*(\/?)>$/, ` style="${[...rest, `${prop}:${color}`].join(";")}"$1>`);
+	return source.slice(0, hits[0].index) + next + source.slice(hits[0].index + tag.length);
 }
 
 /** Puts new text in place of old where the old stands exactly once as the text of an element. Null when it does not. */

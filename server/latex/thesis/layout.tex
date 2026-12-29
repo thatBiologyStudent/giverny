@@ -1,0 +1,26 @@
+% The look of the thesis. The text is in main.tex and chapters/.
+\usepackage[T1]{fontenc}
+\usepackage[a4paper, inner=32mm, outer=25mm, top=28mm, bottom=30mm]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{setspace}
+\usepackage{xcolor}
+\usepackage[font=small, labelfont=bf, labelsep=period]{caption}
+\usepackage[round]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{1F5E57}
+\addtokomafont{disposition}{\rmfamily}
+\addtokomafont{chapter}{\color{accent}}
+\RedeclareSectionCommand[beforeskip=1sp, afterskip=1.5em]{chapter}
+\setstretch{1.2}
+\setlist{itemsep=0.2em, topsep=0.4em}
+\graphicspath{{figures/}}
+\hypersetup{colorlinks, allcolors=accent}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}

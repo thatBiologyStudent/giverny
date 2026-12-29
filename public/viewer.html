@@ -232,6 +232,11 @@ if (!headless) {
 	follow();
 	addEventListener("message", (e) => {
 		if (e.origin === location.origin && Number(e.data?.docPage) > 0) $doc.querySelectorAll(".page")[e.data.docPage - 1]?.scrollIntoView({ block: "start", behavior: "smooth" });
+		// A place on a page, in points from its top (LaTeX: where the text you just wrote stands).
+		if (e.origin === location.origin && Number(e.data?.spot?.page) > 0) {
+			const el = $doc.querySelectorAll(".page")[e.data.spot.page - 1];
+			if (el) scrollTo({ top: el.getBoundingClientRect().top + scrollY + (e.data.spot.y / (Number(el.dataset.h) || 842)) * el.offsetHeight - innerHeight * 0.35, behavior: "smooth" });
+		}
 	});
 }
 function run() {

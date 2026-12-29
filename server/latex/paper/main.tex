@@ -1,0 +1,22 @@
+\documentclass[11pt]{article}
+\input{layout}
+
+\title{\bfseries The title of the paper}
+\author{First Author\textsuperscript{1} \and Second Author\textsuperscript{2}}
+\date{\small \textsuperscript{1}First institution \quad \textsuperscript{2}Second institution \\[0.6em] \today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+
+\input{sections/introduction}
+\input{sections/methods}
+\input{sections/results}
+\input{sections/discussion}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

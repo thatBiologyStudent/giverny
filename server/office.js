@@ -12,7 +12,7 @@ import { markdownPage, sourceOf, withHead } from "./pdf.js";
 import { readSheets, sheetPage, writeSource, writeXlsx } from "./sheets.js";
 
 const require = createRequire(import.meta.url);
-const chartsScript = () => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "charts.js"), "utf8");
+const chartsScript = () => ["charts.js", "drawing.js"].map((f) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", f), "utf8")).join("\n");
 export const chartsTag = () => `<script>${chartsScript()}</script>`;
 const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif" };
 
@@ -271,8 +271,9 @@ export async function capturePage(browser, url, { width = 1280, height = 800, fr
 			else for (let y = 0; y < Math.min(Math.max(h, 1), 6400); y += 1600) if (y === 0 || h - y > 40) views.push({ y, data: await shoot({ x: 0, y, width, height: Math.max(Math.min(1600, h - y), y ? 40 : height) }, width > 700 ? scale : 1) });
 			views.height = h;
 		}
+		views.notes = await evalJs("window.__givernyDrawing?.check() || []");
 		const errors = await evalJs("[...(window.__givernyErrors || []), ...(window.__givernyCharts?.errors || [])].slice(0, 12)");
-		return { views, slides: n, height: views.height || 0, errors: [...(errors || []), ...(views.over > 1 ? [`The content is ${views.over} mm too large for the page and is cut off.`] : [])] };
+		return { views, slides: n, height: views.height || 0, errors: [...(errors || []), ...(views.over > 1 ? [`The content is ${views.over} mm too large for the page and is cut off.`] : [])], notes: views.notes || [] };
 	});
 }
 
@@ -468,7 +469,8 @@ export function pngWithDpi(png, dpi) {
 export async function createImage(browser, a, cwd) {
 	const base = cwd || process.cwd();
 	const ext = path.extname(String(a.output || ".png")).toLowerCase();
-	if (![".png", ".jpg", ".jpeg"].includes(ext)) throw new Error("output must end in .png or .jpg");
+	if (![".png", ".jpg", ".jpeg", ".svg"].includes(ext)) throw new Error("output must end in .png, .jpg or .svg");
+	if (ext === ".svg" && /\.svg$/i.test(a.source || "")) throw new Error("This is an SVG already.");
 	const svg = a.source && /\.svg$/i.test(a.source);
 	const src = svg ? null : sourceOf(a, cwd, ext);
 	const file = svg ? path.resolve(base, String(a.source)) : null;
@@ -500,6 +502,15 @@ export async function createImage(browser, a, cwd) {
 				const el = document.getElementById("only") || (p ? document.body : null);
 				return { over, list: [el ? box(el) : { x: 0, y: 0, width: innerWidth, height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) }] };
 			})()`);
+			const wrong = await evalJs("window.__givernyDrawing?.check() || []");
+			if (ext === ".svg") {
+				const made = await evalJs("(() => { try { return { svg: window.__givernyDrawing.toSvg() }; } catch (e) { return { error: e.message }; } })()");
+				if (made.error) throw new Error(made.error);
+				writeOut(out, made.svg);
+				const [b] = boxes.list;
+				const view = (await send("Page.captureScreenshot", { format: "jpeg", quality: 82, captureBeyondViewport: true, clip: { ...b, scale: Math.min(2, 1100 / Math.max(b.width, b.height)) } })).data;
+				return { files: [out], width: Math.round(b.width), height: Math.round(b.height), dpi: 96, vector: true, notes: wrong, view, source: src.source || keepSource(src, ".html") };
+			}
 			const list = only ? boxes.list.slice(only - 1, only) : boxes.list;
 			if (!list.length) throw new Error(`There are only ${boxes.list.length} slides.`);
 			const big = list.reduce((m, b) => (b.width * b.height > m.width * m.height ? b : m));
@@ -516,7 +527,7 @@ export async function createImage(browser, a, cwd) {
 				files.push(to);
 			}
 			const view = (await send("Page.captureScreenshot", { format: "jpeg", quality: 82, captureBeyondViewport: true, clip: { ...list[0], scale: Math.min(2, 1100 / Math.max(list[0].width, list[0].height)) } })).data;
-			const notes = [];
+			const notes = [...wrong];
 			if (real < dpi - 1) notes.push(`${dpi} dpi would be too large a picture here; it has ${real} dpi. A PDF has no such limit.`);
 			if (boxes.over > 1) notes.push(`The content is ${boxes.over} mm too large for the page and is cut off.`);
 			return { files, width: Math.round(list[0].width * scale), height: Math.round(list[0].height * scale), dpi: real, notes, view, source: src?.source || file || keepSource(src, ".html") };

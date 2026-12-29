@@ -1,0 +1,44 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[a4paper, left=25mm, right=22mm, top=22mm, bottom=22mm]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\definecolor{accent}{HTML}{1F5E57}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.8em}
+\pagestyle{empty}
+
+% A hint in grey for text that is still to be written. Replace the whole command with your own words.
+\newcommand{\writehere}[1]{{\color{black!45}\itshape [#1]}}
+
+\begin{document}
+{\Large\bfseries\color{accent} Your Name}\\[0.3em]
+{\small Street 1, 12345 Town \textbullet\ name@example.org \textbullet\ +00 000 0000}
+
+\vspace{14mm}
+Name of the recipient\\
+Organization\\
+Street 2\\
+54321 Town
+
+\vspace{6mm}
+\hfill Town, \today
+
+\vspace{4mm}
+\textbf{Subject of the letter}
+
+Dear \writehere{name},
+
+\writehere{Why you write, in the first sentence.}
+
+\writehere{The details.}
+
+\writehere{What you ask for or offer, and until when.}
+
+Yours sincerely,
+
+\vspace{12mm}
+Your Name
+\end{document}

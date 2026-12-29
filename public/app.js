@@ -67,6 +67,8 @@ const ICONS = {
 	table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
 	poster: "M6 3h12v18H6zM9 7h6M9 11h6v6H9z",
 	chart: "M4 4v16h16M8 16v-5M12 16V8M16 16v-7",
+	sigma: "M17 5H7l5.5 7L7 19h10",
+	shapes: "M12 3l5 8H7zM4 14h7v7H4zM17.5 14a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
 	palette: "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2-.5-1.4.3-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10zM7.5 12h.01M9.5 8h.01M14.5 8h.01",
 	"arrow-left": "M19 12H5M11 6l-6 6 6 6",
 	"arrow-right": "M5 12h14M13 6l6 6-6 6",
@@ -528,14 +530,20 @@ function madeFiles(cs, tools) {
 	for (const t of tools) {
 		const d = t.data;
 		if (d.status !== "completed") continue;
-		for (const df of d.diffs) if (/\.(html?|svg|sheet\.json)$/i.test(df.path)) add(df.path);
-		const made = /(?:^|\n)(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g))\b/.exec(d.text || "");
+		for (const df of d.diffs) if (/\.(html?|svg|sheet\.json|tex)$/i.test(df.path)) add(df.path);
+		const made = /(?:^|\n)(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g|svg))\b/.exec(d.text || "");
 		if (made && /make_(slides|document|sheet|image)|create_pdf|edit_pdf/.test(`${d.title} ${d.toolName || ""}`)) add(made[1]);
 	}
 	// The design source and its result are one thing.
 	const all = [...out.values()];
 	const stem = (p) => p.replace(/\.[^.\\/]+$/, "").replace(/\.(slides|document|sheet)$/, "").toLowerCase();
-	const source = (p) => /\.(html?|sheet\.json)$/i.test(p);
+	const source = (p) => /\.(html?|sheet\.json|tex)$/i.test(p);
+	// Of a LaTeX document, the main file stands for its parts.
+	const main = all.find((p) => /[\\/]main\.tex$/i.test(p));
+	if (main) return madeOnly(all.filter((p) => p === main || !/\.tex$/i.test(p)), source, stem);
+	return madeOnly(all, source, stem);
+}
+function madeOnly(all, source, stem) {
 	return all.filter((p) => !source(p) || !all.some((q) => q !== p && !source(q) && stem(q) === stem(p)));
 }
 function renderMade(cs, ended) {
@@ -547,7 +555,7 @@ function renderMade(cs, ended) {
 		h(
 			"div",
 			{ class: "made" },
-			...files.slice(-4).map((p) => h("div", { class: "made-row" }, icon(/pptx$/i.test(p) ? "slides" : /(xlsx|sheet\.json)$/i.test(p) ? "table" : /(png|jpe?g)$/i.test(p) ? "image" : /html?$|svg$/i.test(p) ? "globe" : "file"), h("button", { class: "made-name", title: `${p}\nClick to look at it in the side panel`, onclick: () => (/html?$|svg$|sheet\.json$/i.test(p) ? canvas.open(cs, p) : openDoc(p, 1)) }, rel(p)), h("button", { class: "btn", title: "A large preview with the chat beside it: click on things to say what should change", onclick: () => canvas.open(cs, p) }, "Open in canvas"))),
+			...files.slice(-4).map((p) => h("div", { class: "made-row" }, icon(/pptx$/i.test(p) ? "slides" : /(xlsx|sheet\.json)$/i.test(p) ? "table" : /(png|jpe?g)$/i.test(p) ? "image" : /svg$/i.test(p) ? "shapes" : /html?$|svg$/i.test(p) ? "globe" : "file"), h("button", { class: "made-name", title: `${p}\nClick to look at it in the side panel`, onclick: () => (/html?$|svg$|sheet\.json$/i.test(p) ? canvas.open(cs, p) : openDoc(p, 1)) }, rel(p)), h("button", { class: "btn", title: "A large preview with the chat beside it: click on things to say what should change", onclick: () => canvas.open(cs, p) }, "Open in canvas"))),
 		),
 	);
 }
