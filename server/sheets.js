@@ -8,14 +8,19 @@ import { fileURLToPath } from "node:url";
 import { Calculator, CellError, SPILLING, UNKNOWN, cellName, colName, dateSerial, fileFormula, functionsIn, matcher, parseRange } from "./formulas.js";
 
 const require = createRequire(import.meta.url);
-let ssf = null;
-/** SheetJS, only for its number formats: 1234.5 with "#,##0.00" is 1,234.50. */
-function formatNumber(value, format) {
-	if (!ssf) {
+let sheetJs = null;
+/** SheetJS: reads Excel files (plotdata.js) and knows the number formats. */
+export function xlsx() {
+	if (!sheetJs) {
 		const mod = { exports: {} };
 		new Function("module", "exports", "require", fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "vendor", "xlsx.full.min.js"), "utf8"))(mod, mod.exports, () => ({}));
-		ssf = mod.exports.SSF;
+		sheetJs = mod.exports;
 	}
+	return sheetJs;
+}
+/** 1234.5 with "#,##0.00" is 1,234.50. */
+function formatNumber(value, format) {
+	const ssf = xlsx().SSF;
 	// Excel rounds what it shows at 15 digits: 1898.645 becomes 1898.65 although the stored number is a hair smaller.
 	if (format !== "General" && !Number.isInteger(value)) value = +value.toPrecision(15) * (1 + 5e-16);
 	return ssf.format(format, value);

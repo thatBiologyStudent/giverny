@@ -85,6 +85,7 @@
 	};
 	const bare = (el) => {
 		const c = el.cloneNode(true);
+		for (const s of [c, ...c.querySelectorAll("[data-plot]")]) s.removeAttribute("data-plot"); // numbers from a file: not in the source
 		for (const s of [c, ...c.querySelectorAll("*")]) if (s.tagName === "IMG" && /^data:/.test(s.getAttribute("src") || "")) s.setAttribute("src", "data:…");
 		if (el.classList.contains("chart")) c.querySelector("svg")?.remove();
 		return c.outerHTML.replace(/\s+/g, " ").slice(0, 700);

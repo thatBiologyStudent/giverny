@@ -68,6 +68,7 @@ const ICONS = {
 	table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
 	poster: "M6 3h12v18H6zM9 7h6M9 11h6v6H9z",
 	chart: "M4 4v16h16M8 16v-5M12 16V8M16 16v-7",
+	plot: "M4 4v16h16M8.5 15.5h.01M11.5 11.5h.01M15 12.5h.01M18 7.5h.01",
 	sigma: "M17 5H7l5.5 7L7 19h10",
 	shapes: "M12 3l5 8H7zM4 14h7v7H4zM17.5 14a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
 	palette: "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2-.5-1.4.3-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10zM7.5 12h.01M9.5 8h.01M14.5 8h.01",
@@ -4651,7 +4652,7 @@ const SETTINGS_RENDER = {
 			S.settingsMeta?.browserAvailable ? null : h("div", { class: "note warn" }, "No Edge, Chrome or Brave was found, so the agent has no browser and document tools. Install one, or set browserPath in config.json."),
 			setRow("In Code sessions", null, toggleCtl(st.browser?.code !== false, (v) => saveSettings({ browser: { code: v } }))),
 			setRow("In Work sessions", null, toggleCtl(!!st.browser?.work, (v) => saveSettings({ browser: { work: v } }))),
-			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), save figures from them as images (find_figures, crop_figures), make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps), make PowerPoint, Word and Excel files (make_slides, make_document, make_sheet) and pictures of figures (make_image), and use the styles you saved (saved_style). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
+			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), plot data straight from Excel and CSV files (data_info), save figures from them as images (find_figures, crop_figures), make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps), make PowerPoint, Word and Excel files (make_slides, make_document, make_sheet) and pictures of figures (make_image), and use the styles you saved (saved_style). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
 			h("p", { class: "set-p" }, "Applies to sessions opened after the change. The browser keeps its own profile in ~/.giverny/browser-profile."),
 			h("div", { class: "set-actions" }, h("button", { class: "btn", onclick: () => (closeModal(), openPanel("browser")) }, "Open browser tab")),
 		];

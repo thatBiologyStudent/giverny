@@ -1,6 +1,7 @@
 // Makes PDFs for the agent's create_pdf tool: HTML and Markdown are printed by the headless browser,
 // LaTeX is compiled with the TeX installed on this computer. No libraries to install.
 import { withParts } from "./parts.js";
+import { pinData, withPlots } from "./plotdata.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +11,8 @@ import { renderMarkdown } from "../public/markdown.js";
 import { scratchTab } from "./docs.js";
 
 // Charts and slide sizes, for sources that use them (public/charts.js).
+/** In the page: what its charts and drawings have to say. */
+export const REPORT = "[...(window.__givernyCharts?.errors || []), ...(window.__givernyCharts?.notes || []), ...(window.__givernyDrawing?.check() || [])]";
 const CHARTS = () => `<script>${["charts", "drawing"].map((f) => fs.readFileSync(new URL(`../public/${f}.js`, import.meta.url), "utf8")).join("\n")}</script>`;
 const MM = 1 / 25.4;
 const SIZES = { a3: [297, 420], a4: [210, 297], a5: [148, 210], letter: [215.9, 279.4], legal: [215.9, 355.6], slides: [338.67, 190.5] };
@@ -41,7 +44,7 @@ export function markdownPage(md, title = "") {
 
 // Relative images and styles are looked up in the source's folder. Goes first in <head>, before anything that uses it.
 export function withHead(html, dir, name, more = "") {
-	html = withParts(html);
+	html = withPlots(withParts(html), dir);
 	const tag = more + (/<base\s/i.test(html) ? "" : `<base href="${esc(pathToFileURL(dir + path.sep).href)}">`) + (/<title[\s>]/i.test(html) ? "" : `<title>${esc(name)}</title>`);
 	const charset = /<meta[^>]+charset/i.test(html) ? "" : '<meta charset="utf-8">';
 	if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + charset + tag);
@@ -60,7 +63,7 @@ export function sourceOf(a, cwd, ext) {
 	if (!source && !a.output) throw new Error(`Give output, the path for the ${ext} file.`);
 	const out = path.resolve(base, String(a.output || source.replace(/\.[^.\\/]+$/, ext)));
 	if (path.extname(out).toLowerCase() !== ext) throw new Error(`output must end in ${ext}`);
-	return { text: source ? fs.readFileSync(source, "utf8") : a.content, format, dir: source ? path.dirname(source) : base, name: path.basename(out, ext), source, out };
+	return { text: source ? fs.readFileSync(source, "utf8") : pinData(a.content, base, path.dirname(out)), format, dir: source ? path.dirname(source) : base, name: path.basename(out, ext), source, out };
 }
 
 async function printHtml(browser, html, baseDir, file, o) {
@@ -86,7 +89,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 			if (own) {
 				const r = await send("Page.printToPDF", { paperWidth: own.w * MM, paperHeight: (own.h + (own.kind === "figure" ? 0.4 : 0)) * MM, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, printBackground: true, preferCSSPageSize: false, generateTaggedPDF: true, pageRanges: "1" });
 				fs.writeFileSync(file, Buffer.from(r.data, "base64"));
-				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.tips || []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : []), ...(await evalJs("window.__givernyDrawing?.check() || []"))];
+				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.tips || []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : []), ...(await evalJs(REPORT))];
 			}
 			const r = await send("Page.printToPDF", {
 				paperWidth: w * MM,
@@ -105,7 +108,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 				footerTemplate: '<div style="width:100%;text-align:center;font:8pt Helvetica,Arial,sans-serif;color:#666"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
 			});
 			fs.writeFileSync(file, Buffer.from(r.data, "base64"));
-			return missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : [];
+			return [...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(await evalJs(REPORT))];
 		});
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });

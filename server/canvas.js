@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { TREE_IGNORE } from "./files.js";
 import { markdownPage } from "./pdf.js";
 import { withParts } from "./parts.js";
+import { withPlots } from "./plotdata.js";
 import { readSheets, sheetPage } from "./sheets.js";
 import { Versions } from "./versions.js";
 
@@ -40,8 +41,10 @@ function sheetView(text, dir, load, print) {
 /** The script every previewed page gets: charts, comments, fitting slides to the window, reloading. */
 export const frameScript = () => ["charts.js", "drawing.js", "canvas-frame.js"].map((f) => fs.readFileSync(path.join(PUBLIC, f), "utf8")).join("\n");
 const TAG = '<script src="/__giverny/frame.js"></script>';
-export function inject(html, tag = TAG) {
+/** at: { dir, root } of a page from a file, for charts that read a data file. */
+export function inject(html, tag = TAG, at = null) {
 	html = withParts(html);
+	if (at) html = withPlots(html, at.dir, at.root);
 	if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => m + tag);
 	if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${tag}</head>`);
 	return /<!doctype[^>]*>/i.test(html) ? html.replace(/<!doctype[^>]*>/i, (m) => m + tag) : tag + html;
@@ -227,7 +230,7 @@ class Project extends EventEmitter {
 				return send(200, inject(sheetView(data.toString("utf8"), path.join(this.root, at), (f) => this.versionsOf(old[1])?.read(old[2], at === "." ? f : `${at}/${f}`) || null)), TYPES.html);
 			}
 			if (extOf(old[3]) === "md") return send(200, inject(markdownDoc(data.toString("utf8"))), TYPES.html);
-			return send(200, /^html?$/.test(extOf(old[3])) ? inject(data.toString("utf8")) : data, TYPES[extOf(old[3])] || "application/octet-stream");
+			return send(200, /^html?$/.test(extOf(old[3])) ? inject(data.toString("utf8"), TAG, { dir: path.join(this.root, path.posix.dirname(old[3])), root: this.root }) : data, TYPES[extOf(old[3])] || "application/octet-stream");
 		}
 		if (this.app.status === "running" && !url.searchParams.has("__giverny_file") && !url.searchParams.has("__giverny_raw") && !this.#fromFile(req)) return this.#proxy(req, res);
 		if (req.method !== "GET" && req.method !== "HEAD") return send(405, "Only for looking at files");
@@ -240,9 +243,9 @@ class Project extends EventEmitter {
 		const type = TYPES[extOf(file)] || "application/octet-stream";
 		if (isSheet(file) && url.searchParams.has("__giverny_file")) return send(200, inject(sheetView(fs.readFileSync(file, "utf8"), path.dirname(file), null, url.searchParams.has("__giverny_print"))), TYPES.html);
 		// Markdown and pictures get a page around them, so they can be looked at and commented on.
-		if (url.searchParams.has("__giverny_file") && extOf(file) === "md") return send(200, inject(markdownDoc(fs.readFileSync(file, "utf8"))), TYPES.html);
+		if (url.searchParams.has("__giverny_file") && extOf(file) === "md") return send(200, inject(markdownDoc(fs.readFileSync(file, "utf8")), TAG, { dir: path.dirname(file), root: this.root }), TYPES.html);
 		if (url.searchParams.has("__giverny_file") && type.startsWith("image/")) return send(200, inject(`<!doctype html><html><head></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#e9eeec"><img src="?__giverny_raw" style="max-width:100%" alt=""></body></html>`), TYPES.html);
-		if (type.startsWith("text/html")) return send(200, inject(fs.readFileSync(file, "utf8")), type);
+		if (type.startsWith("text/html")) return send(200, inject(fs.readFileSync(file, "utf8"), TAG, { dir: path.dirname(file), root: this.root }), type);
 		const size = fs.statSync(file).size;
 		const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
 		const start = m ? (m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))) : 0;

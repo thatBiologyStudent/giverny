@@ -18,7 +18,7 @@ after(() => {
 
 test("the documents server offers viewing, reading and making PDFs", async () => {
 	const r = await handleMcp(browser, { id: 1, method: "tools/list" }, { docs: true });
-	assert.deepEqual(r.result.tools.map((t) => t.name), ["view_document", "read_document", "create_pdf", "make_slides", "make_document", "make_sheet", "make_image", "latex_template", "pdf_info", "edit_pdf", "find_figures", "crop_figures", "check_references", "search_pubmed", "read_pubmed"]);
+	assert.deepEqual(r.result.tools.map((t) => t.name), ["view_document", "read_document", "data_info", "create_pdf", "make_slides", "make_document", "make_sheet", "make_image", "latex_template", "pdf_info", "edit_pdf", "find_figures", "crop_figures", "check_references", "search_pubmed", "read_pubmed"]);
 });
 
 test("read_document: ranges, search, and a cut that says where to go on", () => {

@@ -9,6 +9,7 @@ import { findAttachment } from "./legacy.js";
 import { copyStarter, STARTER_NAMES } from "./latex.js";
 import { DOCUMENT_HOWTO, DRAWING_HOWTO, PAPER_HOWTO, SLIDES_HOWTO } from "./canvas-sessions.js";
 import { DOC_SIZES, createDocument, createImage, createSheet, createSlides } from "./office.js";
+import { describeData } from "./plotdata.js";
 import { SHEET_HOWTO } from "./sheets.js";
 import { PDF_SIZES, createPdf } from "./pdf.js";
 import { ANCHORS, EDIT_OPS, editPdf, pdfInfo } from "./pdf-edit.js";
@@ -145,6 +146,21 @@ const DOC_TOOLS = [
 				from: { type: "number", description: "First page, from 1. Default 1." },
 				to: { type: "number", description: "Last page. Default: the end." },
 				find: { type: "string", description: "Only return the pages that contain this text (case does not matter)" },
+			},
+			required: ["path"],
+		},
+		annotations: { readOnlyHint: true },
+	},
+	{
+		name: "data_info",
+		description:
+			"Look into a data file before you plot it or talk about its numbers: Excel (.xlsx/.xls), .ods, .csv, .tsv or a .sheet.json. Lists every sheet with its columns, their kind, range, groups and gaps, and suggests plots. Then explains how a chart takes its numbers straight from the file, with means, error bars and n worked out by Giverny. Use it whenever the user has data to plot; it works for files with thousands of rows.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				path: { type: "string", description: "File path, absolute or relative to the project folder" },
+				sheet: { type: "string", description: "Only this sheet" },
+				range: { type: "string", description: "Only these cells, such as A3:F40, with the column names in the first row" },
 			},
 			required: ["path"],
 		},
@@ -423,6 +439,11 @@ async function callDocTool(browser, name, a, ctx) {
 		const to = path.resolve(ctx.cwd || process.cwd(), String(a.folder || "."));
 		const files = copyStarter(String(a.name), to);
 		return text(`Copied into ${to}:\n${files.map((f) => `- ${f}`).join("\n")}\nTypeset it with ${ctx.canvas ? "show_page main.tex" : "create_pdf, source main.tex"}.`);
+	}
+	if (name === "data_info") {
+		const file = findAttachment(path.resolve(ctx.cwd || process.cwd(), String(a.path || "")), ATTACH_DIR);
+		const near = path.relative(ctx.cwd || process.cwd(), file);
+		return text(describeData(file, { sheet: a.sheet, range: a.range, as: near.startsWith("..") || path.isAbsolute(near) ? file : near.split(path.sep).join("/") }));
 	}
 	if (name === "make_sheet") {
 		const r = await createSheet(browser, a, ctx.cwd);
@@ -715,7 +736,7 @@ export async function handleMcp(browser, msg, ctx = {}) {
 			case "initialize":
 				if (ctx.computer) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-computer", version: "0.6.0" }, instructions: COMPUTER_INSTRUCTIONS });
 				if (ctx.memory) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-recall", version: "0.1.0" }, instructions: MEMORY_INSTRUCTIONS });
-				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. For PowerPoint slides use make_slides, for Word files make_document: you design them as HTML and they come out editable. For Excel files use make_sheet, with formulas instead of numbers you worked out yourself. For figures, illustrations and diagrams use make_image: it comes with ready-made scientific parts and arrows that connect by themselves; posters are HTML too, made into a PDF with create_pdf. When the user mentions a style they saved, get it with saved_style. Keep the source file next to the result. When the user just asks for a deck or a document, make it in one go with sensible choices, look at the pictures, fix what is wrong, and then name the file. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
+				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. For PowerPoint slides use make_slides, for Word files make_document: you design them as HTML and they come out editable. For Excel files use make_sheet, with formulas instead of numbers you worked out yourself. To plot data from a file, call data_info first: charts read the file themselves, no Python needed. For figures, illustrations and diagrams use make_image: it comes with ready-made scientific parts and arrows that connect by themselves; posters are HTML too, made into a PDF with create_pdf. When the user mentions a style they saved, get it with saved_style. Keep the source file next to the result. When the user just asks for a deck or a document, make it in one go with sensible choices, look at the pictures, fix what is wrong, and then name the file. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
 				return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-browser", version: "0.3.0" }, instructions: "A real browser the user can watch in their side panel. Use it to open and check web pages and local dev servers. Work from browser_snapshot: it lists the page text and every control with an id like [e12]; click and type by id, and read what changed in the reply. Take screenshots only to check how something looks. To check mobile or responsive layouts, switch it to a phone or tablet with browser_resize, take a screenshot, and switch back to desktop when done." });
 			case "ping":
 				return ok({});

@@ -10,6 +10,7 @@ export const CANVAS_KINDS = [
 	{ id: "sheet", icon: "table", name: "Spreadsheet", sub: "For Excel, with formulas", hint: "What should the spreadsheet work out?", sample: "A monthly budget for a shared flat with three people, who owes whom, and a chart of the costs" },
 	{ id: "poster", icon: "poster", name: "Poster", sub: "A0 to A4, for print", hint: "What is the poster about?", sample: "An A0 conference poster about urban herons with space for my results, two example charts and a clear take-home message" },
 	{ id: "figure", icon: "chart", name: "Figure", sub: "For papers, 300 or 600 dpi", hint: "What should the figure show?", sample: "A two-panel figure, 180 mm wide: growth curves of two strains, and a bar chart with error bars. Use placeholder data and mark it as such" },
+	{ id: "plot", icon: "plot", name: "Plot data", sub: "From Excel, CSV or a table", hint: "Attach a file with your data, or paste a table", sample: "Look through the attached file and show me the plots that say most. Then I pick the ones for my slides" },
 	{ id: "illustration", icon: "shapes", name: "Illustration", sub: "Workflows, pathways, diagrams", hint: "What should the illustration show?", sample: "A workflow in five steps: mouse, tissue sample, RNA extraction, sequencing, data analysis" },
 	{ id: "latex", icon: "sigma", name: "LaTeX", sub: "Papers, theses, Beamer slides", hint: "What do you want to write? You can add your own template", sample: "A two-column paper with my name on it, sections for introduction, methods, results and discussion. I write the text myself" },
 ];

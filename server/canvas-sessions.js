@@ -8,6 +8,7 @@ import { capturePage, createDocument, createImage, createSheet, createSlides } f
 import { Latex, copyStarter, errorText, isTex, STARTER_NAMES, texRoot } from "./latex.js";
 import { partsList } from "./parts.js";
 import { createPdf } from "./pdf.js";
+import { DATA_EXT } from "./plotdata.js";
 import { SHEET_HOWTO, readSheets, setCell, sheetPage } from "./sheets.js";
 
 const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -17,16 +18,19 @@ const fail = (message, code = 400) => Object.assign(new Error(message), { http: 
 
 export const SLIDES_HOWTO = `Slides are one HTML file: a <section class="slide"> per slide, each exactly 1280 x 720 px, all styles in one <style> in the head.
 - Speaker notes: <aside class="notes"> inside the slide (never shown).
-- Charts: <div class="chart" style="height:400px" data-chart='{"type":"column","labels":["2023","2024"],"series":[{"name":"North","values":[12,18]}],"yTitle":"Herons"}'></div>. Types: column, bar, line, area, pie, doughnut, scatter. More keys: title, xTitle, stacked, format:"percent", showValues, legend, colors. They are drawn for you and become real, editable charts in PowerPoint; never use a chart library or a picture of a chart.
+- Charts: <div class="chart" style="height:400px" data-chart='{"type":"column","labels":["2023","2024"],"series":[{"name":"North","values":[12,18]}],"yTitle":"Herons"}'></div>. Types: column, bar, line, area, pie, doughnut, scatter. More keys: title, xTitle, stacked, format:"percent", showValues, legend, colors. They are drawn for you and become real, editable charts in PowerPoint (box, histogram, heatmap and volcano exist too, some as pictures there); never use a chart library or a picture of a chart.
+- Numbers in a file (Excel, CSV): call data_info, then name the file in the chart, "data":"results.xlsx","x":"Strain","y":"OD600", instead of typing numbers over; means and error bars are worked out for you. A table from a Word or PDF file: write it into data/name.csv first, check it against the original, then do the same. Repeated measurements (Sample 1, 2, 3) are not series of their own: "y":["Sample 1","Sample 2","Sample 3"],"replicates":true,"points":true shows mean, SD and the single values.
 - Text, boxes, tables, lists and images become editable PowerPoint objects. Use real elements, not ::before/::after. Gradients, inline SVG and clipped shapes become pictures. No scripts and no animation.
 - Text 18 px or larger, one idea per slide, little text. Use fonts that Office has (Arial, Georgia, Helvetica Neue, Calibri).`;
 export const DOCUMENT_HOWTO = `Documents are one HTML file with <body class="document">, styled in one <style> in the head. Set body width, margins and background to nothing: the page adds them.
 - h1 to h3 become Word headings, <figure> with <figcaption> a figure with its caption, <span class="footnote">text</span> a footnote, <div class="page-break"></div> a new page, <nav class="toc"></nav> a table of contents.
-- Charts: <div class="chart" style="height:280px" data-chart='{"type":"line","labels":["a","b"],"series":[{"name":"x","values":[1,2]}]}'></div>, types column, bar, line, area, pie, doughnut, scatter.`;
+- Charts: <div class="chart" style="height:280px" data-chart='{"type":"line","labels":["a","b"],"series":[{"name":"x","values":[1,2]}]}'></div>, types column, bar, line, area, pie, doughnut, scatter, box, histogram, heatmap.
+- Numbers in a file (Excel, CSV): call data_info, then name the file in the chart, "data":"results.xlsx","x":"Strain","y":"OD600", instead of typing numbers over; means and error bars are worked out for you. A table from a Word or PDF file: write it into data/name.csv first, check it against the original, then do the same. Repeated measurements (Sample 1, 2, 3) are not series of their own: "y":["Sample 1","Sample 2","Sample 3"],"replicates":true,"points":true shows mean, SD and the single values.`;
 export const PAPER_HOWTO = `Posters and figures are one HTML file at their real size on paper, styled in one <style> in the head. Use mm for lengths and pt for text.
 - Poster: <body class="poster" data-size="a0 portrait"> (a0 to a4, portrait or landscape, or "36x48 in"). The page has exactly that size and what runs over is cut off, so lay it out with a grid that fills it, with a margin of about 25 mm around everything (A0). On A0: title 85 pt or more, headings 44 to 54, text 28 to 36, captions 22. Few words, large figures, one clear message.
 - Figure: <body class="figure" data-width="180"> (mm; journals often want 85 to 90 for one column, 170 to 180 for two), as tall as its content. Text 6 to 8 pt in a sans-serif font, panel letters a, b, c in 9 pt bold, lines 0.5 to 1 pt, no title inside.
-- Charts: <div class="chart" style="height:60mm" data-chart='{"type":"column","labels":["WT","KO"],"series":[{"name":"Growth","values":[4,1.5],"errors":[0.5,0.3]}],"yTitle":"OD600"}'></div>, types column, bar, line, area, pie, doughnut, scatter; errors draws error bars, one number or [below, above] a value; more keys: xTitle, stacked, showValues, legend, colors. For other plots (box plots, heat maps, volcano plots, diagrams) write inline SVG, or a script that draws SVG from the data. Say in the caption or to the user what error bars show, and never invent data.`;
+- Charts: <div class="chart" style="height:60mm" data-chart='{"type":"column","labels":["WT","KO"],"series":[{"name":"Growth","values":[4,1.5],"errors":[0.5,0.3]}],"yTitle":"OD600"}'></div>, types column, bar, line, area, pie, doughnut, scatter; errors draws error bars, one number or [below, above] a value; more keys: xTitle, stacked, showValues, legend, colors. Box plots, histograms, heat maps, volcano plots and trend lines are built in too. For anything else write inline SVG. Say in the caption or to the user what error bars show, and never invent data.
+- Numbers in a file (Excel, CSV): call data_info, then name the file in the chart, "data":"results.xlsx","x":"Strain","y":"OD600", instead of typing numbers over; means and error bars are worked out for you. A table from a Word or PDF file: write it into data/name.csv first, check it against the original, then do the same. Repeated measurements (Sample 1, 2, 3) are not series of their own: "y":["Sample 1","Sample 2","Sample 3"],"replicates":true,"points":true shows mean, SD and the single values.`;
 export const DRAWING_HOWTO = `Illustrations (pathways, workflows, set-ups, graphical abstracts, diagrams) are one HTML file with <body class="illustration" data-width="180"> (width in mm) and in it exactly one <svg viewBox="0 0 1200 700">. The same SVG also works inside slides, documents, posters and figures.
 - Plan first: what is the one message, which 3 to 8 things show it, in which order does the eye go? Put them on a grid of equal columns or rows, with generous space, and only then write the SVG.
 - Ready-made parts: <use id="mouse1" href="#part-mouse" x="80" y="200" width="200" height="100"/>. They scale without distortion; color="#7a9e87" changes the main colour. Use a part whenever one fits, at sizes true to the story, and draw other things from simple shapes in the same look: flat fill, dark outline of 2, a slightly darker shade at the bottom. Names with their width x height:
@@ -46,6 +50,14 @@ export const LATEX_HOWTO = `LaTeX: you take care of the template and the layout,
 - References in references.bib: look papers up with search_pubmed and read_pubmed (they give BibTeX), check the file with check_references. Never invent an entry.
 - pdflatex by default. For fonts of the system put "% !TEX program = xelatex" on the first line.`;
 const HOW = {
+	plot: `Turn the user's data into plots in plots.html, a page with <body class="document">.
+- Attached data files are in the folder data/. Call data_info on each first: it lists sheets and columns and explains how charts read the file. When there is no data yet, ask for a file or a pasted table (write that into data/table.csv).
+- Show the 2 to 6 plots that say most, the most telling one first. Leave out what means nothing, such as averages over things that do not belong together. For each: <h2>Plot 1: what it shows</h2>, the chart (75 to 95 mm high), and one or two sentences on what can be seen in it, with the kind of error bars and n. Describe, do not explain causes the data cannot show, and never call a difference significant without a test.
+- No design of its own is needed: plain, quiet, readable, axis titles with units where the data gives them.
+- End with what you noticed in the data (missing or odd values, small n) and ask which plots the user wants, and whether as slides or as a figure for a paper. Then make slides.html or figure.html (<body class="figure" data-width="180">, text 6 to 8 pt) with the same data-chart settings.
+${DOCUMENT_HOWTO}
+
+When the user wants slides: ${SLIDES_HOWTO}`,
 	latex: `Make a LaTeX document or Beamer slides, with main.tex as the document.\n${LATEX_HOWTO}\nThe user sees the typeset PDF; it is typeset again whenever a file is saved, so there is no need to run LaTeX yourself. show_page main.tex gives you its pages, errors and warnings: fix every error and every overfull line. The user can write in the source beside the preview, and exports a PDF or the sources with a button.`,
 	illustration: `Draw an illustration in illustration.html.\n${DRAWING_HOWTO}\nThe user exports it as SVG, PDF or picture with a button; call make_image only when they ask for the file.`,
 	sheet: `Build a spreadsheet in table.sheet.json.\n${SHEET_HOWTO}\nThe user exports it to Excel or PDF with a button and can change cells in the preview; read the file again before you edit it. Call make_sheet only when they ask for the file.`,
@@ -118,6 +130,23 @@ export class CanvasSessions {
 	/** Whether this chat is shown in the canvas now. */
 	open(id, cwd) {
 		return this.is(cwd) || !!this.state.canvas[id]?.open;
+	}
+	/** Data files attached to a message get a copy in the project, where charts can read them. Returns [{ name, path }]. */
+	takeData(s, saved) {
+		if (!this.is(s.cwd)) return [];
+		return saved.filter((f) => DATA_EXT.test(f.name)).map((f) => {
+			const dir = path.join(s.cwd, "data");
+			fs.mkdirSync(dir, { recursive: true });
+			const data = fs.readFileSync(f.path);
+			const ext = path.extname(f.name);
+			for (let n = 1; ; n++) {
+				const name = n > 1 ? `${f.name.slice(0, -ext.length)}-${n}${ext}` : f.name;
+				const full = path.join(dir, name);
+				if (!fs.existsSync(full)) fs.writeFileSync(full, data);
+				else if (!fs.readFileSync(full).equals(data)) continue; // another file with this name
+				return { name: f.name, path: `data/${name}` };
+			}
+		});
 	}
 	#shared(s) {
 		return same(s.cwd, this.workDir);
@@ -419,6 +448,7 @@ export class CanvasSessions {
 		const sheet = !app && isSheet(rel);
 		const url = app ? p.url(rel) : `${p.url(rel)}?__giverny_file${sheet ? "&__giverny_print" : ""}`; // all sheets under each other
 		const r = await capturePage(this.browser, url, { width: Math.min(1920, Math.max(320, Number(a.width) || 1280)), height: Number(a.width) && Number(a.width) < 600 ? 844 : 800, from: Math.max(1, Number(a.slide) || 1) });
+		if (!app && /slides[^/]*\.html?$/i.test(rel) && !r.slides) r.notes.push('This file has no slides yet and cannot become a PowerPoint file: put each slide into its own <section class="slide">, 1280 x 720 px.');
 		return { ...r, notes: !sheet ? r.notes : readSheets(fs.readFileSync(insideOf(root, rel), "utf8"), path.dirname(insideOf(root, rel))).notes, name: app ? `the app at /${rel}` : rel, url: app ? p.url(rel) : p.url(rel) };
 	}
 	/** Stops a running app and waits until it is gone. */

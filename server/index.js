@@ -1265,6 +1265,8 @@ const server = http.createServer(async (req, res) => {
 					if (Array.isArray(b.files) && b.files.length && Array.isArray(blocks)) {
 						const r = docs.attachmentBlocks(sessionId, b.files, !!h.init?.agentCapabilities?.promptCapabilities?.embeddedContext);
 						files = r.saved;
+						const data = canvas.takeData(s, r.saved);
+						if (data.length) r.blocks.push(hidden("canvas-data", `[From Giverny] ${data.map((d) => `The attached file ${d.name} is in this project as ${d.path}.`).join(" ")} Use this copy for charts.`));
 						const at = blocks.findIndex((x) => x.type === "resource" && String(x.resource?.uri || "").startsWith("giverny://guidance/"));
 						blocks = at < 0 ? [...blocks, ...r.blocks] : [...blocks.slice(0, at), ...r.blocks, ...blocks.slice(at)];
 					}

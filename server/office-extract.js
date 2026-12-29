@@ -239,6 +239,10 @@ export function readSlides(pageTools) {
 			if (el.classList.contains("chart") && window.__givernyCharts) {
 				try {
 					const data = window.__givernyCharts.read(el);
+					if (data.picture) {
+						T.notes.add(`${where}: PowerPoint can't draw ${data.picture}, so this one became a sharp picture.`);
+						return void items.push({ type: "image", shot: T.shot(el), alt: data.title || data.yTitle || `${data.type} chart`, ...at(b) });
+					}
 					if (el !== slide) box(el, s, f);
 					const t = T.rgb(s.color);
 					return void items.push({ type: "chart", ...at(b), data, color: t?.hex || "333333", size: px(s.fontSize) * 0.85, font: T.font(s.fontFamily) });
@@ -285,7 +289,7 @@ export function readSlides(pageTools) {
 		if (slide.scrollHeight > slide.clientHeight + 3 || slide.scrollWidth > slide.clientWidth + 3) T.notes.add(`${where} holds more than fits: ${Math.max(0, slide.scrollHeight - slide.clientHeight)} px too tall, ${Math.max(0, slide.scrollWidth - slide.clientWidth)} px too wide.`);
 		return { background: back?.hex || "FFFFFF", backShot: paint ? T.shot(slide, "self") : 0, items, notes: [...slide.querySelectorAll(".notes")].map((n) => n.textContent.replace(/[ \t]+/g, " ").trim()).join("\n") };
 	});
-	return { title: document.title, lang: document.documentElement.lang, slides: out, shots: T.shots, notes: [...T.notes, ...(window.__givernyCharts?.errors || [])] };
+	return { title: document.title, lang: document.documentElement.lang, slides: out, shots: T.shots, notes: [...T.notes, ...(window.__givernyCharts?.errors || []), ...(window.__givernyCharts?.notes || [])] };
 }
 
 /** A page as a flowing document: headings, paragraphs, lists, tables and pictures in reading order. */
@@ -403,5 +407,5 @@ export function readDocument(pageTools) {
 		if (el) heads[i] = { ...style(el), ...para(el) };
 	}
 	const p = [...document.querySelectorAll("p, li")].find((x) => x.textContent.length > 60) || document.querySelector("p") || document.body;
-	return { title: document.title, lang: document.documentElement.lang, width: document.body.clientWidth, body: style(p), heads, blocks, shots: T.shots, notes: [...T.notes, ...(window.__givernyCharts?.errors || [])] };
+	return { title: document.title, lang: document.documentElement.lang, width: document.body.clientWidth, body: style(p), heads, blocks, shots: T.shots, notes: [...T.notes, ...(window.__givernyCharts?.errors || []), ...(window.__givernyCharts?.notes || [])] };
 }

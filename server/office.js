@@ -8,7 +8,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { scratchTab } from "./docs.js";
 import { pageTools, readDocument, readSlides } from "./office-extract.js";
-import { markdownPage, sourceOf, withHead } from "./pdf.js";
+import { REPORT, markdownPage, sourceOf, withHead } from "./pdf.js";
+import { colName } from "./formulas.js";
 import { readSheets, sheetPage, writeSource, writeXlsx } from "./sheets.js";
 
 const require = createRequire(import.meta.url);
@@ -76,36 +77,49 @@ const PT = 0.75;
 const inch = (v) => +(v * IN).toFixed(4);
 const seeThrough = (a) => (a === undefined || a >= 0.995 ? undefined : Math.round((1 - a) * 100));
 
-function addChart(pptx, slide, it) {
+function addChart(pptx, slide, it, charts) {
 	const { data: c } = it;
 	const T = pptx.ChartType;
-	const kind = { column: T.bar, bar: T.bar, line: T.line, area: T.area, pie: T.pie, doughnut: T.doughnut, scatter: T.scatter }[c.type];
+	const kind = { column: T.bar, bar: T.bar, line: T.line, area: T.area, pie: T.pie, doughnut: T.doughnut, scatter: T.scatter, histogram: T.bar }[c.type];
 	const round = c.type === "pie" || c.type === "doughnut";
 	const size = Math.max(8, Math.round(it.size * PT));
 	const colors = c.colors.map((x) => (/^#[0-9a-f]{6}$/i.test(x) ? x.slice(1).toUpperCase() : /^#[0-9a-f]{3}$/i.test(x) ? x.slice(1).replace(/./g, "$&$&").toUpperCase() : null) || "2F7F79");
-	let data = c.series.map((s, i) => ({ name: s.name || `Series ${i + 1}`, labels: c.labels, values: s.values.map((v) => v ?? 0) }));
+	let data = c.series.map((s, i) => ({ name: s.name || `Series ${i + 1}`, labels: c.labels, values: c.labels.map((_, j) => s.values[j] ?? (round ? 0 : null)) }));
 	if (round) data = data.slice(0, 1);
+	let from = null; // scatter: where a series begins in the common list
 	if (c.type === "scatter") {
-		// PowerPoint wants one list of x values, with every series filled in where it has a point.
-		const xs = [...new Set(c.series.flatMap((s) => s.x || s.values.map((_, i) => i + 1)))].sort((a, b) => a - b);
-		data = [{ name: c.xTitle || "x", values: xs }, ...c.series.map((s, i) => ({ name: s.name || `Series ${i + 1}`, values: xs.map((x) => s.values[(s.x || s.values.map((_, j) => j + 1)).indexOf(x)] ?? null) }))];
+		// PowerPoint wants one list of x values, with every series filled in where it has a point. When an x occurs
+		// more than once, or not in every series, the series stand one after the other in it: no point gets lost.
+		const all = c.series.map((s) => s.x || s.values.map((_, i) => i + 1));
+		const same = all.every((x) => x.length === all[0].length && x.every((v, i) => v === all[0][i]));
+		from = all.map((_, i) => (same ? 0 : all.slice(0, i).reduce((a, x) => a + x.length, 0)));
+		const xs = same ? all[0] : all.flat();
+		data = [{ name: c.xTitle || "x", values: xs }, ...c.series.map((s, i) => ({ name: s.name || `Series ${i + 1}`, values: xs.map((_, j) => s.values[j - from[i]] ?? null) }))];
 	}
 	const format = c.percent ? "0%" : "General";
+	const lying = c.type === "bar"; // xTitle is what stands at the bottom, whatever the axis is called
+	const [catTitle, valTitle] = lying ? [c.yTitle, c.xTitle] : [c.xTitle, c.yTitle];
+	const points = c.type === "scatter" ? data[0].values.length : c.labels.length;
+	charts.push({
+		scatter: !!from, color: it.color, trend: c.trend && c.type === "scatter", size,
+		errors: c.stacked || round ? [] : c.series.map((s, j) => s.errors && [0, 1].map((k) => Array.from({ length: points }, (_, i) => s.errors[i - (from?.[j] || 0)]?.[k] ?? 0))),
+		gaps: round || from ? [] : data.flatMap((s, j) => s.values.flatMap((v, i) => (v === null ? [`${colName(j + 1)}${i + 2}`] : []))),
+	});
 	slide.addChart(kind, data, {
 		x: inch(it.x), y: inch(it.y), w: inch(it.w), h: inch(it.h),
 		altText: c.title || undefined,
-		barDir: c.type === "bar" ? "bar" : "col", barGrouping: c.stacked ? "stacked" : "clustered", barGapWidthPct: 45,
+		barDir: c.type === "bar" ? "bar" : "col", barGrouping: c.stacked ? "stacked" : "clustered", barGapWidthPct: c.type === "histogram" ? 3 : 45,
 		chartColors: round ? colors.slice(0, Math.max(1, c.labels.length)) : colors.slice(0, Math.max(1, c.series.length)),
 		showTitle: !!c.title, title: c.title || undefined, titleColor: it.color, titleFontFace: it.font, titleFontSize: Math.round(size * 1.15),
 		showLegend: c.legend, legendPos: "b", legendColor: it.color, legendFontFace: it.font, legendFontSize: size,
 		catAxisLabelColor: it.color, catAxisLabelFontFace: it.font, catAxisLabelFontSize: size, valAxisLabelColor: it.color, valAxisLabelFontFace: it.font, valAxisLabelFontSize: size,
 		...(c.type === "bar" ? { catAxisOrientation: "maxMin" } : {}),
 		valAxisLabelFormatCode: format, valGridLine: { color: "D0D5D3", size: 0.5 }, catGridLine: { style: "none" },
-		showCatAxisTitle: !!c.xTitle, catAxisTitle: c.xTitle, catAxisTitleColor: it.color, catAxisTitleFontFace: it.font, catAxisTitleFontSize: size,
-		showValAxisTitle: !!c.yTitle, valAxisTitle: c.yTitle, valAxisTitleColor: it.color, valAxisTitleFontFace: it.font, valAxisTitleFontSize: size,
-		...(c.min !== null ? { valAxisMinVal: c.min } : {}), ...(c.max !== null ? { valAxisMaxVal: c.max } : {}),
+		showCatAxisTitle: !!catTitle, catAxisTitle: catTitle, catAxisTitleColor: it.color, catAxisTitleFontFace: it.font, catAxisTitleFontSize: size,
+		showValAxisTitle: !!valTitle, valAxisTitle: valTitle, valAxisTitleColor: it.color, valAxisTitleFontFace: it.font, valAxisTitleFontSize: size,
+		...(c.min !== null ? { valAxisMinVal: c.min } : {}), ...(c.max !== null ? { valAxisMaxVal: c.max } : {}), ...(c.yLog ? { valAxisLogScaleBase: 10 } : {}),
 		...(round ? { showPercent: true, showValue: false, dataLabelColor: "FFFFFF", dataLabelFontSize: size, dataLabelFontFace: it.font, holeSize: 58, dataBorder: { pt: 1, color: "FFFFFF" } } : { showValue: c.showValues, dataLabelFormatCode: format, dataLabelColor: it.color, dataLabelFontSize: size, dataLabelFontFace: it.font }),
-		...(c.type === "line" ? { lineSize: 2, lineDataSymbolSize: 7 } : {}), ...(c.type === "scatter" ? { lineSize: 0, lineDataSymbolSize: 8 } : {}), ...(c.type === "area" ? { chartColorsOpacity: 60 } : {}),
+		...(c.type === "line" ? { lineSize: 2, lineDataSymbolSize: 7 } : {}), ...(c.type === "scatter" ? { lineSize: c.lines ? 2 : 0, lineDataSymbolSize: c.lines ? 7 : 8, ...(c.xMin !== null ? { catAxisMinVal: c.xMin } : {}), ...(c.xMax !== null ? { catAxisMaxVal: c.xMax } : {}) } : {}), ...(c.type === "area" ? { chartColorsOpacity: 60 } : {}),
 	});
 }
 function pptRuns(paras, it) {
@@ -138,7 +152,39 @@ function pptRuns(paras, it) {
 	});
 	return out;
 }
-function buildSlides(read) {
+/** Adds error bars and trend lines to the charts of a finished file: real ones, which PowerPoint can change. */
+async function finishCharts(file, charts) {
+	if (!charts.length) return file;
+	const JSZip = require("./vendor/jszip.cjs");
+	const zip = await JSZip.loadAsync(file);
+	const names = Object.keys(zip.files).filter((n) => /^ppt\/charts\/chart\d+\.xml$/.test(n)).sort((a, b) => a.match(/\d+/)[0] - b.match(/\d+/)[0]);
+	const line = (color, w, dash = "") => `<c:spPr><a:ln w="${w}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill>${dash}</a:ln></c:spPr>`;
+	const list = (tag, v) => `<c:${tag}><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${v.length}"/>${v.map((x, i) => `<c:pt idx="${i}"><c:v>${x}</c:v></c:pt>`).join("")}</c:numLit></c:${tag}>`;
+	for (const [i, c] of charts.entries()) {
+		if (!names[i]) continue;
+		let n = 0;
+		const xml = (await zip.file(names[i]).async("string")).replace(/<c:ser>[\s\S]*?<\/c:ser>/g, (ser) => {
+			const e = c.errors[n++];
+			const more =
+				(c.trend ? `<c:trendline>${line(c.color, 15875, '<a:prstDash val="dash"/>')}<c:trendlineType val="linear"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>` : "") +
+				(e ? `<c:errBars>${/<c:xVal>/.test(ser) ? '<c:errDir val="y"/>' : ""}<c:errBarType val="both"/><c:errValType val="cust"/><c:noEndCap val="0"/>${list("plus", e[1])}${list("minus", e[0])}${line(c.color, 12700)}</c:errBars>` : "");
+			// Missing values are gaps, not zeros or empty entries.
+			return ser.replace(/<c:(cat|xVal)>/, (m) => more + m).replace(/<c:pt idx="\d+">\s*<c:v><\/c:v>\s*<\/c:pt>/g, "");
+		});
+		zip.file(names[i], xml);
+		const rels = await zip.file(names[i].replace("charts/", "charts/_rels/").concat(".rels"))?.async("string");
+		const book = /Target="\.\.\/(embeddings\/[^"]+\.xlsx)"/.exec(rels || "")?.[1];
+		if (!book || !zip.file(`ppt/${book}`)) continue;
+		const inner = await JSZip.loadAsync(await zip.file(`ppt/${book}`).async("nodebuffer"));
+		const sheet = "xl/worksheets/sheet1.xml";
+		const cells = await inner.file(sheet).async("string");
+		const gone = new Set(c.gaps); // the library writes 0 and nothing alike in these cells
+		inner.file(sheet, cells.replace(/<c r="([A-Z]+\d+)"><v>([^<]*)<\/v><\/c>/g, (m, at, v) => (gone.has(at) || (!v && c.scatter) ? "" : v ? m : `<c r="${at}"><v>0</v></c>`)));
+		zip.file(`ppt/${book}`, await inner.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
+	}
+	return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+async function buildSlides(read) {
 	const PptxGenJS = require("./vendor/pptxgen.cjs");
 	const pptx = new PptxGenJS();
 	pptx.defineLayout({ name: "GIVERNY", width: 1280 * IN, height: 720 * IN });
@@ -146,6 +192,7 @@ function buildSlides(read) {
 	pptx.title = read.title || "Presentation";
 	pptx.company = "";
 	pptx.author = "";
+	const charts = []; // what the library cannot write itself
 	for (const s of read.slides) {
 		const slide = pptx.addSlide();
 		slide.background = { color: s.background };
@@ -165,7 +212,7 @@ function buildSlides(read) {
 			} else if (it.type === "image") {
 				const data = pictureData(it, read.pics);
 				if (data) slide.addImage({ data, ...pos, altText: it.alt || undefined });
-			} else if (it.type === "chart") addChart(pptx, slide, it);
+			} else if (it.type === "chart") addChart(pptx, slide, it, charts);
 			else if (it.type === "text") {
 				// Fonts differ a little between computers: a line that just fits here gets room there.
 				const p = it.paras[0];
@@ -184,7 +231,7 @@ function buildSlides(read) {
 		}
 		if (s.notes) slide.addNotes(s.notes);
 	}
-	return pptx.write({ outputType: "nodebuffer" });
+	return finishCharts(await pptx.write({ outputType: "nodebuffer" }), charts);
 }
 
 /** Makes a .pptx from an HTML page with section.slide elements. Returns { file, source, count, notes, views }. */
@@ -211,7 +258,6 @@ export async function createSlides(browser, a, cwd) {
 			return views;
 		},
 	});
-	if (read.slides.some((s) => s.items?.some((x) => x.data?.series?.some((y) => y.errors)))) read.notes.push("Error bars are not taken over into PowerPoint charts. For a chart that needs them, use a figure made with make_image.");
 	writeOut(src.out, await buildSlides(read));
 	return { file: src.out, source: src.source || keepSource(src, ".slides.html"), count: read.slides.length, notes: read.notes, views: read.views };
 }
@@ -271,7 +317,7 @@ export async function capturePage(browser, url, { width = 1280, height = 800, fr
 			else for (let y = 0; y < Math.min(Math.max(h, 1), 6400); y += 1600) if (y === 0 || h - y > 40) views.push({ y, data: await shoot({ x: 0, y, width, height: Math.max(Math.min(1600, h - y), y ? 40 : height) }, width > 700 ? scale : 1) });
 			views.height = h;
 		}
-		views.notes = await evalJs("[...(window.__givernyPaper?.()?.tips || []), ...(window.__givernyDrawing?.check() || [])]");
+		views.notes = await evalJs("[...(window.__givernyPaper?.()?.tips || []), ...(window.__givernyCharts?.notes || []), ...(window.__givernyDrawing?.check() || [])]");
 		const errors = await evalJs("[...(window.__givernyErrors || []), ...(window.__givernyCharts?.errors || [])].slice(0, 12)");
 		return { views, slides: n, height: views.height || 0, errors: [...(errors || []), ...(views.over > 1 ? [`The content is ${views.over} mm too large for the page and is cut off.`] : [])], notes: views.notes || [] };
 	});
@@ -468,7 +514,7 @@ export function pngWithDpi(png, dpi) {
 /** Saves a figure, poster, slide or page as PNG or JPEG: { files, width, height, dpi, notes, view }. */
 export async function createImage(browser, a, cwd) {
 	const base = cwd || process.cwd();
-	const ext = path.extname(String(a.output || ".png")).toLowerCase();
+	const ext = path.extname(String(a.output || "picture.png")).toLowerCase();
 	if (![".png", ".jpg", ".jpeg", ".svg"].includes(ext)) throw new Error("output must end in .png, .jpg or .svg");
 	if (ext === ".svg" && /\.svg$/i.test(a.source || "")) throw new Error("This is an SVG already.");
 	const svg = a.source && /\.svg$/i.test(a.source);
@@ -502,7 +548,7 @@ export async function createImage(browser, a, cwd) {
 				const el = document.getElementById("only") || (p ? document.body : null);
 				return { over, list: [el ? box(el) : { x: 0, y: 0, width: innerWidth, height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) }] };
 			})()`);
-			const wrong = await evalJs("window.__givernyDrawing?.check() || []");
+			const wrong = await evalJs(REPORT);
 			if (ext === ".svg") {
 				const made = await evalJs("(() => { try { return { svg: window.__givernyDrawing.toSvg() }; } catch (e) { return { error: e.message }; } })()");
 				if (made.error) throw new Error(made.error);

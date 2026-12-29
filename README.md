@@ -30,6 +30,7 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 | `crop_figures` | Saves figures as PNG or JPEG files, as sharp as the original, with the white edge cut off |
 | `create_pdf` | Makes a PDF from Markdown, HTML or LaTeX and shows the agent its pages |
 | `edit_pdf` | Reorders, merges and turns pages; adds text, images and page numbers; highlights; fills in forms |
+| `data_info` | Looks into Excel and CSV files: sheets, columns, groups and gaps, and which plots would fit |
 | `make_slides` | Makes a PowerPoint file whose text, tables and charts stay editable |
 | `make_document` | Makes a Word file with real headings, tables, footnotes and a table of contents |
 | `make_sheet` | Makes an Excel file with live formulas, number formats and charts |
@@ -54,6 +55,9 @@ poster, a figure for a paper, a scientific illustration or a LaTeX paper. Say wh
   the exact place. Small text changes and single spreadsheet cells you can change yourself, right there.
 - **Versions.** Every round is kept. Look at an older one, or go back to it.
 - **Run it.** Start, restart and stop an app with a button, and see it at phone and tablet width.
+- **Plot data.** Attach an Excel or CSV file and pick from the plots Giverny suggests, for slides or a paper. Charts read the
+  file themselves, so no number is typed over: columns, lines, box plots, histograms, heat maps, volcano plots, scatter
+  plots with a trend line. Means, error bars and n come from Giverny, and it says what it left out.
 - **Illustrations** from 77 ready-made parts (cells, molecules, lab equipment, organisms, organs), with arrows that connect
   themselves. Click a part to change its color.
 - **LaTeX** papers, theses, letters, CVs and Beamer slides. The agent looks after template and layout; you write beside the
@@ -152,7 +156,7 @@ The switch at the top of the sidebar picks a space.
 - **Code** works in a project folder. Sessions are grouped by project.
 - **Work** is a plain chat without access to your files or shell. Web search and your Mistral connectors stay on, so
   it can look through your Le Chat conversations once that connector is connected.
-- **Canvas** makes web apps, slides, documents, spreadsheets, posters, figures, illustrations and LaTeX next to a large preview. Each project gets its own folder in
+- **Canvas** makes web apps, slides, documents, spreadsheets, posters, figures, plots, illustrations and LaTeX next to a large preview. Each project gets its own folder in
   `~/.giverny/canvas`, and the agent has the same tools and approvals as in Code. Chats opened from Work or Code with
   **Open in canvas** (or `/canvas`) keep their files where they are.
 
@@ -172,7 +176,11 @@ How the canvas works:
   last good version and get the file and line. Clicks on the page are matched to the source with SyncTeX, which finds the
   paragraph, not the word. What TeX writes stays in `~/.giverny/latex`; `main.pdf` or a ZIP of the sources (for Overleaf or
   a journal) comes into the project when you export. Older versions have no preview until you go back to them.
-- Error bars appear in figures, posters and PDFs, but not in PowerPoint charts.
+- Charts that name a data file read it each time the page is shown or exported: change the Excel file and the plot follows. The
+  file has to be in the project; files you attach are copied into its `data` folder. Older versions of a page show the data
+  as it is now. Error bars are SD unless you ask for SEM or a 95 % confidence interval. Giverny does no significance tests.
+- In PowerPoint, error bars and trend lines are real and can be changed. Box plots, heat maps, volcano plots, charts with
+  single values and brackets, and logarithmic x axes become pictures there.
 - Saved styles are in `~/.giverny/styles`: the CSS, an example of the markup and the pictures used. Backups include them.
 - Previews run on your machine, on an address of their own, separate from Giverny's window. An app you
   start runs with your user account's rights, like any `npm run dev`. API keys in Giverny's environment are not passed on.
@@ -369,6 +377,7 @@ server/figures.js   find_figures and crop_figures; the page work is in public/fi
 server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX compiled with the installed TeX
 server/office.js    make_slides, make_document and make_image: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
 server/sheets.js    make_sheet: JSON → .xlsx and the preview page; formulas.js calculates
+server/plotdata.js  data_info, and the numbers for charts that name a data file: reading, grouping, means and errors
 server/styles.js    saved styles
 server/terminal.js  the shells of the Terminal tab (node-pty); public/terminal.js draws them with xterm.js
 server/latex.js     LaTeX in the canvas: typesetting, errors, page to source and back, starters (server/latex/)

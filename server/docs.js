@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const DATA_EXT = /\.(csv|tsv|xlsx|xlsm|xls|ods)$/i;
 const HOME = path.join(os.homedir(), ".giverny");
 const CACHE = path.join(HOME, "doc-cache");
 export const ATTACH_DIR = path.join(HOME, "attachments");
@@ -140,6 +141,8 @@ export function attachmentBlocks(sessionId, files, embedded) {
 		const uri = `file:///${full.replace(/\\/g, "/").replace(/^\//, "")}`;
 		let text = typeof f.text === "string" ? f.text : null;
 		if (text && text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n\n[… cut here: the rest of this file is not included]`;
+		// Long tables: the start is enough to know them. The numbers are read from the file.
+		if (text && text.length > 20000 && DATA_EXT.test(name)) text = `${text.slice(0, text.lastIndexOf("\n", 6000) + 1 || 6000)}\n[… only the start of this table. The whole file is at ${full}: data_info describes it and charts read it directly; read_document gives all rows]`;
 		if (text === null) blocks.push({ type: "resource_link", uri, name, mimeType: f.mimeType || undefined, size });
 		else if (embedded) blocks.push({ type: "resource", resource: { uri, mimeType: f.extracted ? "text/plain" : f.mimeType || "text/plain", text: f.extracted ? `[Text extracted from ${name}; the original file is at ${full}]\n\n${text}` : text } });
 		else blocks.push({ type: "text", text: `Attached file ${name} (saved at ${full})${f.extracted ? ", text extracted" : ""}:\n\n\`\`\`\n${text}\n\`\`\`` });
