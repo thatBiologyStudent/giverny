@@ -132,14 +132,30 @@ function scheduleRender(fn) {
 			autoscroll();
 		});
 }
-let stick = true;
+let stick = true; // at the newest message: new content keeps it in view
+let following = true; // a chat was just opened or reloaded: hold the bottom until you scroll or click in it
+let lastTop = 0;
 $("#transcript").addEventListener("scroll", () => {
 	const t = $("#transcript");
-	stick = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+	// Content that grows below also widens the gap. Only moving up means you left the bottom.
+	stick = following || t.scrollHeight - t.scrollTop - t.clientHeight < 80 || (stick && t.scrollTop >= lastTop);
+	lastTop = t.scrollTop;
 });
 function autoscroll(force) {
-	if (force || stick) $("#transcript").scrollTop = $("#transcript").scrollHeight;
+	if (!force && !stick) return;
+	const t = $("#transcript");
+	t.scrollTop = t.scrollHeight;
+	lastTop = t.scrollTop;
 }
+function followNewest() {
+	stick = following = true;
+	autoscroll(true);
+}
+for (const type of ["wheel", "touchmove", "pointerdown"]) $("#transcript").addEventListener(type, () => (following = false), { passive: true });
+document.addEventListener("keydown", (e) => ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(e.key) && (following = false), true);
+// The side panel, the window or the message box changed the chat's size; or a chat just opened is still filling.
+new ResizeObserver(() => autoscroll()).observe($("#transcript"));
+new ResizeObserver(() => following && autoscroll()).observe($("#messages"));
 
 // A sent image as a thumbnail; click to see it full size.
 function userPic(p) {
@@ -839,9 +855,8 @@ function setActive(id) {
 		$("#input").value = cs.draft || "";
 	} else $("#input").value = "";
 	autosize();
-	stick = true;
 	renderAll();
-	autoscroll(true);
+	followNewest();
 	$("#input").focus();
 	panelSessionChanged();
 }
@@ -1784,7 +1799,7 @@ async function deliver(cs, msg) {
 	for (const a of msg.attachments) if (a.kind !== "file") blocks.push({ type: "image", data: a.data, mimeType: a.mimeType });
 	const files = msg.attachments.filter((a) => a.kind === "file").map((a) => ({ name: a.name, mimeType: a.mimeType, data: a.data, text: a.text, extracted: a.extracted }));
 	cs.view.turnPending = true;
-	stick = true;
+	if (cs.id === S.active) followNewest();
 	try {
 		await api("POST", `/api/sessions/${sid(cs)}/prompt`, { prompt: blocks, text: msg.text, files });
 	} catch (e) {
@@ -4991,6 +5006,7 @@ function connect() {
 				if (cs) {
 					cs.el.replaceChildren();
 					cs.view = freshView();
+					if (cs.id === S.active) followNewest(); // the chat is replayed (a folder was added, …)
 				}
 				break;
 			}
