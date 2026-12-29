@@ -371,7 +371,7 @@ export function writeHooks(hooks, { keepOwn = true } = {}) {
 	return readHooks();
 }
 
-// ---------- shell (terminal tab and "!" commands) ----------
+// ---------- shell ("!" commands) ----------
 const jobs = new Map();
 let jobSeq = 1;
 export function runShell(cwd, command, onEvent, timeoutSec = 120) {

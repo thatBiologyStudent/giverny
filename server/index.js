@@ -14,6 +14,7 @@ import { chatFromLog, searchChats } from "./chats.js";
 import { Canvas } from "./canvas.js";
 import { CANVAS_KINDS, CanvasSessions, canvasGuidance, commentsText } from "./canvas-sessions.js";
 import { Styles } from "./styles.js";
+import { Terminals } from "./terminal.js";
 import { Memory } from "./memory.js";
 import { MCP_TOKEN, handleMcp, setDocViewListener } from "./mcp.js";
 import * as docs from "./docs.js";
@@ -402,6 +403,8 @@ function broadcast(msg) {
 setInterval(() => {
 	for (const res of clients) res.write(": ping\n\n");
 }, 20000).unref();
+
+const terminals = new Terminals((data) => broadcast({ kind: "term", data }), { secrets: () => Object.keys(settings().providerKeys || {}) });
 
 // ---------- agents ----------
 const hosts = new Map();
@@ -1041,7 +1044,7 @@ const server = http.createServer(async (req, res) => {
 			const b = await readBody(req);
 			return send(res, 200, settingsLib.writeHooks(b.hooks));
 		}
-		// ---------- shell: terminal tab and "!" commands ----------
+		// ---------- shell: "!" commands ----------
 		if (p === "/api/shell" && req.method === "POST") {
 			const b = await readBody(req);
 			const { id, done } = settingsLib.runShell(b.cwd, String(b.command || ""), (ev) => broadcast({ kind: "shell", data: ev }), Number(settings().shellTimeout) || 120);
@@ -1051,6 +1054,19 @@ const server = http.createServer(async (req, res) => {
 		if (p === "/api/shell/kill" && req.method === "POST") {
 			const b = await readBody(req);
 			return send(res, 200, { ok: settingsLib.killShell(b.id) });
+		}
+		// ---------- terminals in the side panel ----------
+		if (p === "/api/terms" && req.method === "GET") return send(res, 200, { terms: terminals.list() });
+		if (p === "/api/terms" && req.method === "POST") return send(res, 200, terminals.open(await readBody(req)));
+		const term = p.match(/^\/api\/terms\/([\w-]+)(?:\/(input|size|drawn|close))?$/);
+		if (term && !term[2] && req.method === "GET") return send(res, 200, terminals.read(term[1]));
+		if (term?.[2] && req.method === "POST") {
+			const b = await readBody(req);
+			if (term[2] === "input") terminals.write(term[1], b.text ?? "");
+			if (term[2] === "size") terminals.resize(term[1], b.cols, b.rows);
+			if (term[2] === "drawn") terminals.drawn(term[1], b.at);
+			if (term[2] === "close") terminals.close(term[1]);
+			return send(res, 200, { ok: true });
 		}
 		if (p === "/api/events") {
 			res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -1319,6 +1335,7 @@ const shutdown = () => {
 	for (const h of hosts.values()) h.stop();
 	browser.stop();
 	canvas.canvas.close();
+	terminals.closeAll();
 	setTimeout(() => process.exit(0), 400);
 };
 process.on("SIGINT", shutdown);

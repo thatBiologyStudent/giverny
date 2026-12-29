@@ -257,12 +257,26 @@ export class AgentHost {
 		// Vibe saves a model pick as everyone's default, so a new session must not start while a hidden
 		// ask has its own model set (it puts the old one back when it ends).
 		await this.hiddenRun?.catch(() => {});
-		const r = await this.conn.request("session/new", { cwd, ...this.#dirParams(dirs), mcpServers: AgentHost.mcpServersFor(this, cwd) });
+		const r = await this.#openChat(this.conn, "session/new", { cwd, ...this.#dirParams(dirs), mcpServers: AgentHost.mcpServersFor(this, cwd) });
 		const s = this.#newState(r.sessionId, cwd);
 		s.dirs = [...dirs];
 		this.#applySetupResult(s, r);
 		this.#sessionChanged(s);
 		return s;
+	}
+
+	// One chat at a time. Vibe mixes chats up that open at the same moment: tools of one then work in the
+	// folder of the other. A chat that hangs holds up the rest for half a minute at most.
+	#opening = Promise.resolve();
+	#openChat(conn, method, params) {
+		const before = this.#opening;
+		let late;
+		const run = Promise.race([before, new Promise((r) => (late = setTimeout(r, 30000)))]).then(() => {
+			clearTimeout(late);
+			return conn.request(method, params);
+		});
+		this.#opening = run.catch(() => {});
+		return run;
 	}
 
 	async loadSession(sessionId, cwd, title, force = false, dirs = null) {
@@ -278,7 +292,7 @@ export class AgentHost {
 		this.broadcast({ kind: "reset", sessionId });
 		try {
 			// The agent replays the history as session/update notifications before answering.
-			const r = await this.conn.request("session/load", { sessionId, cwd, ...this.#dirParams(s.dirs), mcpServers: AgentHost.mcpServersFor(this, cwd) });
+			const r = await this.#openChat(this.conn, "session/load", { sessionId, cwd, ...this.#dirParams(s.dirs), mcpServers: AgentHost.mcpServersFor(this, cwd) });
 			this.#applySetupResult(s, r);
 		} catch (e) {
 			this.sessions.delete(sessionId);
@@ -307,7 +321,7 @@ export class AgentHost {
 	async runHidden(cwd, commands, onText = () => {}) {
 		await this.ensureStarted();
 		const conn = this.conn;
-		const r = await conn.request("session/new", { cwd, mcpServers: [] });
+		const r = await this.#openChat(conn, "session/new", { cwd, mcpServers: [] });
 		const sid = r.sessionId;
 		const listen = (method, params) => {
 			const u = params?.update;
@@ -339,7 +353,7 @@ export class AgentHost {
 	async #refreshCatalog(cwd) {
 		await this.ensureStarted();
 		const conn = this.conn;
-		const r = await conn.request("session/new", { cwd, mcpServers: [] });
+		const r = await this.#openChat(conn, "session/new", { cwd, mcpServers: [] });
 		const sid = r.sessionId;
 		try {
 			return r.configOptions || [];
@@ -360,7 +374,7 @@ export class AgentHost {
 	async #askHidden(cwd, prompt, { model = "", thinking = "" } = {}) {
 		await this.ensureStarted();
 		const conn = this.conn;
-		const r = await conn.request("session/new", { cwd, mcpServers: [] });
+		const r = await this.#openChat(conn, "session/new", { cwd, mcpServers: [] });
 		const sid = r.sessionId;
 		let text = "";
 		const listen = (method, params) => {

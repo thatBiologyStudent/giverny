@@ -86,7 +86,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 			if (own) {
 				const r = await send("Page.printToPDF", { paperWidth: own.w * MM, paperHeight: (own.h + (own.kind === "figure" ? 0.4 : 0)) * MM, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, printBackground: true, preferCSSPageSize: false, generateTaggedPDF: true, pageRanges: "1" });
 				fs.writeFileSync(file, Buffer.from(r.data, "base64"));
-				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : []), ...(await evalJs("window.__givernyDrawing?.check() || []"))];
+				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.tips || []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : []), ...(await evalJs("window.__givernyDrawing?.check() || []"))];
 			}
 			const r = await send("Page.printToPDF", {
 				paperWidth: w * MM,

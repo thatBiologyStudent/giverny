@@ -36,6 +36,20 @@ body.poster { overflow: hidden; }`;
 		const st = document.createElement("style");
 		st.textContent = `body.poster, body.figure, body.illustration { width: ${p.w}mm !important; ${p.h ? `height: ${p.h}mm !important;` : ""} }`;
 		document.head.append(st);
+		// Text and charts nobody gave a size are readable on paper of this size, not on a screen. Any font-size in the page wins.
+		if (p.h) css.textContent += `\n:where(body.poster) { font-size: ${(28 * (Math.min(p.w, p.h) / 841) ** 0.75).toFixed(1)}pt; }`;
+	};
+	// How close the text comes to the edge of a poster, in mm.
+	const margin = (b) => {
+		const page = b.getBoundingClientRect();
+		const walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT, (t) => (t.data.trim() && !t.parentElement.closest("style, script, template") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
+		const range = document.createRange();
+		let near = Infinity;
+		while (walk.nextNode()) {
+			range.selectNodeContents(walk.currentNode);
+			for (const r of range.getClientRects()) if (r.width && r.height) near = Math.min(near, r.left - page.left, page.right - r.right, r.top - page.top, page.bottom - r.bottom);
+		}
+		return (near * 25.4) / 96;
 	};
 	document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", sized) : sized();
 	/** The page's size on paper in mm, or null: { kind, w, h, over } (over: what sticks out at the bottom or right, in mm). */
@@ -45,7 +59,9 @@ body.poster { overflow: hidden; }`;
 		const b = document.body;
 		const mm = 25.4 / 96;
 		if (!p.h) return { ...p, h: Math.ceil(b.offsetHeight * mm * 10) / 10, over: Math.max(0, Math.round((b.scrollWidth - b.clientWidth) * mm)) };
-		return { ...p, over: Math.max(0, Math.round(Math.max(b.scrollHeight - b.clientHeight, b.scrollWidth - b.clientWidth) * mm)) };
+		const free = margin(b);
+		const want = Math.round(Math.min(p.w, p.h) * 0.03);
+		return { ...p, tips: free < want / 2 ? [`Text comes within ${Math.max(0, Math.round(free))} mm of the edge of the page; leave a margin of about ${want} mm on all sides.`] : [], over: Math.max(0, Math.round(Math.max(b.scrollHeight - b.clientHeight, b.scrollWidth - b.clientWidth) * mm)) };
 	};
 
 	const NS = "http://www.w3.org/2000/svg";

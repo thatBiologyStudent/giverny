@@ -271,7 +271,7 @@ export async function capturePage(browser, url, { width = 1280, height = 800, fr
 			else for (let y = 0; y < Math.min(Math.max(h, 1), 6400); y += 1600) if (y === 0 || h - y > 40) views.push({ y, data: await shoot({ x: 0, y, width, height: Math.max(Math.min(1600, h - y), y ? 40 : height) }, width > 700 ? scale : 1) });
 			views.height = h;
 		}
-		views.notes = await evalJs("window.__givernyDrawing?.check() || []");
+		views.notes = await evalJs("[...(window.__givernyPaper?.()?.tips || []), ...(window.__givernyDrawing?.check() || [])]");
 		const errors = await evalJs("[...(window.__givernyErrors || []), ...(window.__givernyCharts?.errors || [])].slice(0, 12)");
 		return { views, slides: n, height: views.height || 0, errors: [...(errors || []), ...(views.over > 1 ? [`The content is ${views.over} mm too large for the page and is cut off.`] : [])], notes: views.notes || [] };
 	});

@@ -11,6 +11,9 @@ Giverny ships these libraries. Their license texts are in the folders named here
 | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) 4.0.1 (Brent Ely) | MIT | `server/vendor` |
 | [docx](https://github.com/dolanmiu/docx) (Dolan Miu) | MIT | `server/vendor` |
 | [pdf-lib](https://github.com/Hopding/pdf-lib) (Andrew Dillon) | MIT | `server/vendor` |
+| [node-pty](https://github.com/microsoft/node-pty) 1.1.0 (Christopher Jeffrey, Daniel Imms, Microsoft Corporation), its unchanged run-time files for macOS and Windows | MIT | `server/vendor/node-pty` |
+| [node-addon-api](https://github.com/nodejs/node-addon-api) (Node.js API collaborators), compiled into node-pty's binaries | MIT | `server/vendor/node-pty/node-addon-api.LICENSE.md` |
+| [xterm.js](https://github.com/xtermjs/xterm.js) 6.0.0 and its fit add-on 0.11.0 (the xterm.js authors, SourceLair Private Company, Christopher Jeffrey) | MIT | `public/vendor/xterm` |
 
 The desktop app is built with [Electron](https://github.com/electron/electron) (MIT), which includes Chromium
 and Node.js. Their notices are in `LICENSES.chromium.html` in the installed app's files.

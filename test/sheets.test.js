@@ -146,6 +146,12 @@ test("make_image: a figure at its real size and resolution", { skip, timeout: 60
 	assert.equal(png.readUInt32BE(41), 23622);
 	assert.ok(fs.existsSync(path.join(dir, "fig.html")));
 });
+test("text at the edge of a poster is reported", { skip, timeout: 60000 }, async () => {
+	const { createPdf } = await import("../server/pdf.js");
+	const notes = async (style) => (await createPdf(browser, { content: `<style>* { margin: 0; padding: 0 } ${style}</style><body class="poster" data-size="a1"><p>Text</p></body>`, format: "html", output: "edge.pdf" }, dir)).notes.join("\n");
+	assert.match(await notes(""), /within 0 mm of the edge .* about 18 mm/);
+	assert.doesNotMatch(await notes("body { padding: 20mm }"), /edge/);
+});
 test("a poster becomes a PDF of its real size, and says when text runs over", { skip, timeout: 60000 }, async () => {
 	const { createPdf } = await import("../server/pdf.js");
 	const make = (h) => createPdf(browser, { content: `<body class="poster" data-size="a1 landscape"><div style="height:${h}mm">x</div></body>`, output: "poster.pdf" }, dir);

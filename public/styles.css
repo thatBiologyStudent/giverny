@@ -533,13 +533,20 @@ select.set-in { min-width: 180px; cursor: pointer; }
 
 /* ---------- terminal tab ---------- */
 .panel-body.term.on { display: flex; flex-direction: column; padding: 0; background: var(--code-bg); }
-#termOut { flex: 1; overflow: auto; padding: 10px 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
-#termOut .t-cmd { color: var(--accent); margin-top: 6px; }
-#termOut .t-err, #termOut .t-exit { color: #e5534b; }
-.term-in { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); font: 12.5px var(--mono); }
-.term-in span { color: var(--accent); white-space: nowrap; }
-#termInput { flex: 1; background: none; border: 0; outline: none; color: var(--text); font: 12.5px var(--mono); }
-#termInput.busy { opacity: 0.6; }
+.term-bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.term-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.term-tab { display: flex; align-items: center; border-radius: 7px; color: var(--muted); flex: 0 1 auto; min-width: 64px; max-width: 190px; }
+.term-tab:hover, .term-tab.on { background: var(--bg-2); color: var(--text); }
+.term-tab.over { opacity: 0.65; }
+.term-name { border: 0; background: none; padding: 4px 2px 4px 10px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: left; }
+.term-x { border: 0; background: none; padding: 4px 6px; display: flex; color: var(--faint); }
+.term-x:hover { color: var(--text); }
+.term-x svg.i { width: 12px; height: 12px; }
+.term-add { padding: 3px 9px; font-size: 12px; white-space: nowrap; }
+.term-views { flex: 1; min-height: 0; position: relative; }
+.term-view { position: absolute; inset: 8px 4px 6px 10px; }
+.term-view .xterm { height: 100%; }
+.term-view .xterm .xterm-viewport, .term-view .xterm .xterm-scrollable-element { background: transparent !important; }
 
 /* ---------- desktop app: the top bars are the window's title bar ---------- */
 /* Windows draws minimize/maximize/close in the top-right corner; --wco is the width they take. */

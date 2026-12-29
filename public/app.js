@@ -4,6 +4,7 @@ import { extractText, isTextFile, joinPages, kindOf } from "./doclib.js";
 import { pickerModels, withDefaults } from "./picker-filter.js";
 import { findMessages, wordsOf } from "./chat-find.js";
 import { CANVAS_KINDS, setupCanvas } from "./canvas.js";
+import { setupTerminal } from "./terminal.js";
 
 const $ = (s) => document.querySelector(s);
 // Let append/replaceChildren skip null/false children (conditional UI parts) instead of printing "null".
@@ -2696,7 +2697,7 @@ function openPanel(tab, arg) {
 	localStorage.setItem("acp-panel-tab", P.tab);
 	$("#panel").classList.remove("hidden");
 	$("#app").classList.toggle("panel-over", canvas.active()); // in the canvas the panel takes the preview's place until it is closed
-	renderPanel();
+	renderPanel(true);
 }
 function closePanel() {
 	P.open = false;
@@ -2731,7 +2732,7 @@ const panelCwd = () => {
 	const roots = panelRoots();
 	return roots.find((r) => samePath(r, P.root)) || roots[0] || null;
 };
-function renderPanel() {
+function renderPanel(focus) {
 	if (!P.open) return;
 	for (const b of $("#panelTabs").children) {
 		b.classList.toggle("on", b.dataset.tab === P.tab);
@@ -2741,7 +2742,7 @@ function renderPanel() {
 		}
 	}
 	for (const [tab, id] of [["files", "#panelFiles"], ["changes", "#panelChanges"], ["browser", "#panelBrowser"], ["terminal", "#panelTerminal"]]) $(id).classList.toggle("on", tab === P.tab);
-	if (P.tab === "terminal") renderTerminal();
+	if (P.tab === "terminal") terminal.render(focus);
 	if (P.tab === "browser") startStream();
 	else stopStream();
 	if (P.tab === "files") renderFiles();
@@ -3444,7 +3445,7 @@ const SETTINGS_RENDER = {
 			setRow("Keep thinking expanded", "Otherwise the thinking block folds when the answer starts.", toggleCtl(!!st.expandThinking, (v) => saveSettings({ expandThinking: v }))),
 			setRow(
 				"Shell timeout",
-				"Seconds before a ! command or terminal command is stopped.",
+				"Seconds before a ! command is stopped. The Terminal tab has no limit.",
 				(() => {
 					const i = h("input", { type: "number", class: "set-in num", min: "5", max: "3600", value: String(st.shellTimeout || 120) });
 					i.addEventListener("change", () => saveSettings({ shellTimeout: Math.max(5, Math.min(3600, Number(i.value) || 120)) }));
@@ -4945,7 +4946,7 @@ function expandCustomCommand(text) {
 	return c.body.includes("$ARGUMENTS") ? c.body.replace(/\$ARGUMENTS/g, args) : args ? `${c.body}\n\n${args}` : c.body;
 }
 
-// Shell jobs: "!" commands and the Terminal tab. Output arrives as "shell" server events.
+// Shell jobs: "!" commands. Output arrives as "shell" server events.
 const shellJobs = new Map();
 const shellEarly = new Map();
 function watchShell(id, handlers) {
@@ -5092,91 +5093,18 @@ function markBubble(cs, b, messageId) {
 }
 
 // ---------------- side panel: Terminal ----------------
-const T = { cwd: null, hist: [], hidx: -1, job: null };
-function termCwd() {
-	const base = panelCwd();
-	if (!base) return null;
-	if (!T.cwd || !T.base || !samePath(T.base, base)) (T.cwd = base), (T.base = base);
-	return T.cwd;
-}
-function renderTerminal() {
-	const cwd = termCwd();
-	$("#termPrompt").textContent = cwd ? `${basename(cwd)} ›` : "›";
-	$("#termInput").disabled = !cwd;
-	$("#termInput").placeholder = cwd ? "Run a command in this folder (PowerShell on Windows). Ctrl+C stops it." : "Open a Code session to use the terminal.";
-	if (!T.job) setTimeout(() => $("#termInput").focus(), 20);
-}
-function termLine(cls, text) {
-	const el = h("div", { class: cls }, text);
-	$("#termOut").append(el);
-	$("#termOut").scrollTop = 1e9;
-	return el;
-}
-async function termRun(command) {
-	const cwd = termCwd();
-	if (!cwd || !command.trim()) return;
-	T.hist.push(command);
-	T.hidx = T.hist.length;
-	if (/^(clear|cls)$/i.test(command.trim())) return $("#termOut").replaceChildren();
-	termLine("t-cmd", `${basename(cwd)} › ${command}`);
-	const out = termLine("t-out", "");
-	const win = /^[a-zA-Z]:[\\/]/.test(cwd);
-	const cd = /^\s*(cd|Set-Location|sl|chdir)\s+(.+?)\s*$/i.exec(command);
-	const real = cd ? (win ? `Set-Location -LiteralPath ${cd[2]}; (Get-Location).Path` : `cd ${cd[2]} && pwd`) : command;
-	try {
-		const { id } = await api("POST", "/api/shell", { cwd, command: real });
-		T.job = id;
-		$("#termInput").classList.add("busy");
-		let buf = "";
-		watchShell(id, {
-			data: (t, stream) => {
-				buf += t;
-				if (stream === "stderr") out.append(h("span", { class: "t-err" }, t));
-				else out.append(t);
-				$("#termOut").scrollTop = 1e9;
-			},
-			exit: (code) => {
-				T.job = null;
-				$("#termInput").classList.remove("busy");
-				if (cd && code === 0) {
-					const p = buf.trim().split(/\r?\n/).pop();
-					if (p) T.cwd = p;
-					out.remove();
-					renderTerminal();
-				} else if (code) termLine("t-exit", `exit ${code}`);
-				$("#termPrompt").textContent = `${basename(T.cwd)} ›`;
-			},
-		});
-	} catch (e) {
-		termLine("t-err", e.message);
-	}
-}
-$("#termInput").addEventListener("keydown", (e) => {
-	const i = e.currentTarget;
-	if (e.key === "Enter") {
-		e.preventDefault();
-		const v = i.value;
-		i.value = "";
-		termRun(v);
-	} else if (e.key === "ArrowUp" && T.hist.length) {
-		e.preventDefault();
-		T.hidx = Math.max(0, T.hidx - 1);
-		i.value = T.hist[T.hidx] || "";
-	} else if (e.key === "ArrowDown" && T.hist.length) {
-		e.preventDefault();
-		T.hidx = Math.min(T.hist.length, T.hidx + 1);
-		i.value = T.hist[T.hidx] || "";
-	} else if (e.key === "c" && e.ctrlKey && T.job && i.selectionStart === i.selectionEnd) {
-		e.preventDefault();
-		api("POST", "/api/shell/kill", { id: T.job }).catch(() => {});
-		termLine("t-exit", "^C");
-	} else if (e.key === "l" && e.ctrlKey) {
-		e.preventDefault();
-		$("#termOut").replaceChildren();
-	}
-});
-$("#termOut").addEventListener("mouseup", () => {
-	if (!getSelection().toString()) $("#termInput").focus();
+const terminal = setupTerminal({
+	api, h, icon, toast, samePath,
+	folder: () => panelCwd(),
+	ask: (title, text, yes) => confirmDialog(title, text, yes, true),
+	addToChat: (text) => {
+		const input = $("#input");
+		const block = `\`\`\`\n${text}\n\`\`\`\n`;
+		input.value = input.value.trim() ? `${input.value.trimEnd()}\n\n${block}` : block;
+		input.dispatchEvent(new Event("input"));
+		input.focus();
+		input.setSelectionRange(input.value.length, input.value.length);
+	},
 });
 
 // ---------------- computer use ----------------
@@ -5226,6 +5154,7 @@ function connect() {
 		const msg = JSON.parse(m.data);
 		switch (msg.kind) {
 			case "hello": {
+				terminal.reconnected();
 				api("GET", "/api/desktop").then(onDesktopState, () => {});
 				for (const a of msg.data.agents) S.agents.set(a.id, a);
 				const live = new Set(msg.data.sessions.map((s) => s.sessionId));
@@ -5319,6 +5248,9 @@ function connect() {
 			}
 			case "canvas":
 				canvas.onEvent(msg);
+				break;
+			case "term":
+				terminal.event(msg.data);
 				break;
 			case "shell":
 				onShellEvent(msg.data);

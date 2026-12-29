@@ -229,7 +229,7 @@ mode and starts the work; **Keep planning** lets you ask for changes first.
 | Memory | The agent keeps short notes across chats: how you like to work, and decisions about a project, which stay in that project. It can also search your earlier chats in the same project. See, edit, delete or switch it off in Settings › Memory (`/memory`). The notes are files in `~/.giverny/memory` |
 | Instructions | Start a message with `# ` to add that line to your user or project `AGENTS.md` |
 | Shell | Start a message with `!` (Code) to run a command in the project folder. The output shows in the chat and goes with your next message |
-| Terminal | A Terminal tab in the side panel (`` Ctrl+` ``): runs commands in the project folder (PowerShell on Windows), keeps `cd`, history with ↑/↓, `Ctrl+C` stops |
+| Terminal | A Terminal tab in the side panel (`` Ctrl+` ``): your own shell in the project folder (PowerShell on Windows), with colors, passwords, editors and other full-screen programs. Several per folder; they keep running while you look elsewhere and end with the app. **Add to chat** puts selected output into your message. The agent has no tool to see or use them |
 | Rewind | Hover a message of yours and click the rewind arrow to go back to before it: the conversation only, or the conversation and the files. Its text goes back into the composer (Vibe's rewind) |
 | Updates | Giverny and the Vibe command line both tell you about new versions and update from inside the app |
 | Other | Desktop notifications and a done sound, light/dark/system theme, collapsible sidebar (`Ctrl+\`), agent logs, keyboard shortcuts (`/help`) |
@@ -370,6 +370,7 @@ server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX comp
 server/office.js    make_slides, make_document and make_image: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
 server/sheets.js    make_sheet: JSON → .xlsx and the preview page; formulas.js calculates
 server/styles.js    saved styles
+server/terminal.js  the shells of the Terminal tab (node-pty); public/terminal.js draws them with xterm.js
 server/latex.js     LaTeX in the canvas: typesetting, errors, page to source and back, starters (server/latex/)
 server/parts.js     the ready-made parts for illustrations; public/drawing.js draws arrows, checks and exports SVG
 server/canvas.js    preview servers of the canvas: files, live reload, the started app behind a proxy

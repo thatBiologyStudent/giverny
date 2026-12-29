@@ -112,3 +112,26 @@ test("ACP host: account needs a session, uses the most recently opened one, and 
 	assert.equal(r3.error, undefined);
 	h.stop();
 });
+
+// Vibe 3.2.9 mixes up the tools of chats that open at the same moment: one then works in the other's folder.
+test("chats open one after the other, also when one fails", async () => {
+	const h = new AgentHost("mock", BUILTIN_AGENTS.mock, () => {});
+	let open = 0;
+	let most = 0;
+	const order = [];
+	h.ensureStarted = async () => {};
+	h.conn = {
+		request: async (method, { cwd }) => {
+			most = Math.max(most, ++open);
+			await new Promise((r) => setTimeout(r, 10));
+			open--;
+			order.push(cwd);
+			if (cwd === "/b") throw new Error("refused");
+			return { sessionId: cwd };
+		},
+	};
+	const got = await Promise.allSettled(["/a", "/b", "/c"].map((cwd) => h.newSession(cwd)));
+	assert.deepEqual(got.map((g) => g.status), ["fulfilled", "rejected", "fulfilled"]);
+	assert.deepEqual([most, order], [1, ["/a", "/b", "/c"]]);
+	assert.equal(got[2].value.cwd, "/c");
+});
