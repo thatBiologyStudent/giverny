@@ -6,11 +6,12 @@ A desktop app for [Mistral Vibe](https://github.com/mistralai/mistral-vibe), for
 
 **[Download for macOS](https://github.com/thatBiologyStudent/giverny/releases/latest)** · Windows follows after New Year
 
-![The agent writes a PDF and the side panel shows it](brand/screenshots/pdf.png)
+![Slides with a chart made from a data file; a comment is being written on the chart](brand/screenshots/canvas.png)
 
 Give Vibe a project folder and work with it in a window instead of a terminal: approve what it does, see every
 change it makes, undo it, and keep several sessions going. It reads papers and slide decks, cuts figures out of
 them, writes PDFs from Markdown, HTML or LaTeX, and looks at the pages itself before it says it is done.
+In the Canvas it makes slides, plots, posters, illustrations, papers and web apps while you watch, and you point at what to change.
 Its orchestrator can hand each kind of task to a different model, from Mistral or from any OpenAI-compatible API you add.
 If you have used Claude Code, you will feel at home.
 
@@ -44,6 +45,8 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 
 You see the same document in the side panel, and it is redrawn when the file changes. See [Documents](#documents).
 
+![The agent writes a PDF and the side panel shows it](brand/screenshots/pdf.png)
+
 ![Two figures cut out of a paper](brand/screenshots/figures.png)
 
 ## Canvas: make something and point at what to change
@@ -68,12 +71,31 @@ poster, a figure for a paper, a scientific illustration or a LaTeX paper. Say wh
 What a Work or Code chat makes gets an **Open in canvas** button. You don't have to use it:
 "make me ten slides about herons" works in any chat and gives you the file.
 
+![An illustration of how CRISPR-Cas9 cuts DNA, made from ready-made parts](brand/screenshots/illustration.png)
+
+![A two-column LaTeX paper with hints where to write](brand/screenshots/latex.png)
+
 ## For code
 
 Every edit comes with its diff, and you choose what needs your approval, from every step to nothing. Plans, a
 terminal, a browser the agent can use to check its own pages, and an Undo for each turn are built in.
 
+- **Git beside the chat.** See everything since the last commit, stage, commit, switch branches, pull and push.
+- **Branch a chat** at any message to try something else. The first chat stays as it is.
+- **Several sessions on one project**, each in its own copy and on its own branch. Bring the work back when it is good.
+- **A real terminal** in the side panel, for you.
+- **Desktop apps.** If you switch it on, the agent can open and use the apps you allow, to test what it built. New on the
+  Mac and not yet tried with real apps there. See [Computer use](#computer-use-windows-and-macos).
+
 ![A diff, a task list and a command waiting for approval](brand/screenshots/approve.png)
+
+![The Git view: a session in its own copy of the project, with its changes ready to commit](brand/screenshots/git.png)
+
+<details><summary>The terminal</summary>
+
+![Running the tests in the terminal beside the chat](brand/screenshots/terminal.png)
+
+</details>
 
 ## Orchestrator: every task on the model that suits it
 
@@ -111,7 +133,8 @@ a conversation, for subagents and for orchestrator tasks.
 
 </details>
 
-The screenshots show an invented demo project, answered by a scripted test agent.
+The Canvas, Git and terminal pictures show real work by Mistral models on invented data; the account name is made up. In the
+other pictures a scripted test agent answers.
 
 ## Install
 
@@ -299,6 +322,8 @@ it off, or `"browserPath"` to use another Chromium-based browser.
 
 ### Computer use (Windows and macOS)
 
+![Settings: computer use, off until you switch it on](brand/screenshots/computer-use.png)
+
 Off by default; turn it on in Settings → Computer use. The agent can then open and use desktop programs,
 for example to test an app it just built. It gets these tools: `desktop_open`, `desktop_windows`,
 `desktop_focus`, `desktop_screenshot`, `desktop_elements`, `desktop_click`, `desktop_type`,
@@ -321,7 +346,8 @@ for example to test an app it just built. It gets these tools: `desktop_open`, `
   approval; the agent can only ask again after your next message.
 - Screenshots of the apps you allow go to Mistral, and to the click-finder model, like any other
   message.
-- **On a Mac** (macOS 14 or newer) you first allow Giverny two things, in Settings → Computer use: *Screen
+- **On a Mac** this is new in 0.4.0 and has not been tried with real apps yet: please report what goes wrong. It needs
+  macOS 14 or newer. You first allow Giverny two things, in Settings → Computer use: *Screen
   Recording*, to see, and *Accessibility*, to click and type. Giverny is not signed with an Apple certificate, so
   macOS forgets both after an update; then remove Giverny from the two lists in System Settings and allow it again.
   Apps are allowed and blocked by their bundle id, not their name. System Settings, Script Editor, Shortcuts,
@@ -391,6 +417,7 @@ server/office.js    make_slides, make_document and make_image: HTML → .pptx (P
 server/sheets.js    make_sheet: JSON → .xlsx and the preview page; formulas.js calculates
 server/plotdata.js  data_info, and the numbers for charts that name a data file: reading, grouping, means and errors
 server/styles.js    saved styles
+server/desktop.js   computer use: approvals, blocked apps, tools; desktop-helper.cs (Windows) and desktop-helper.swift (Mac) act
 server/terminal.js  the shells of the Terminal tab (node-pty); public/terminal.js draws them with xterm.js
 server/latex.js     LaTeX in the canvas: typesetting, errors, page to source and back, starters (server/latex/)
 server/parts.js     the ready-made parts for illustrations; public/drawing.js draws arrows, checks and exports SVG
