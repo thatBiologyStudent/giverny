@@ -68,7 +68,7 @@ async function printHtml(browser, html, baseDir, file, o) {
 	try {
 		// Opened as a file, not from the app's own address: scripts in the document can't reach the app.
 		const page = path.join(tmp, "document.html");
-		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out)), /class\s*=\s*["'][^"']*\b(chart|slide)\b/i.test(html) ? CHARTS() : ""));
+		fs.writeFileSync(page, withHead(html, baseDir, path.basename(o.out, path.extname(o.out)), /class\s*=\s*["'][^"']*\b(chart|slide|poster|figure)\b/i.test(html) ? CHARTS() : ""));
 		return await scratchTab(browser, async ({ send, evalJs, goto }) => {
 			await send("Emulation.setEmulatedMedia", { media: "print" });
 			await goto(pathToFileURL(page).href);
@@ -79,6 +79,13 @@ async function printHtml(browser, html, baseDir, file, o) {
 				await Promise.race([Promise.all(imgs.map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 10000))]);
 				return imgs.filter((i) => !i.naturalWidth).map((i) => (i.getAttribute("src") || "").slice(0, 120));
 			})()`);
+			// Posters and figures bring their own paper size.
+			const own = await evalJs("window.__givernyPaper?.() || null");
+			if (own) {
+				const r = await send("Page.printToPDF", { paperWidth: own.w * MM, paperHeight: (own.h + (own.kind === "figure" ? 0.4 : 0)) * MM, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, printBackground: true, preferCSSPageSize: false, generateTaggedPDF: true, pageRanges: "1" });
+				fs.writeFileSync(file, Buffer.from(r.data, "base64"));
+				return [`Size: ${Math.round(own.w)} x ${Math.round(own.h)} mm.`, ...(missing?.length ? [`Images that could not be loaded: ${missing.join(", ")}`] : []), ...(own.over > 1 ? [`The content is ${own.over} mm too large for the page and is cut off. Make it shorter or smaller.`] : [])];
+			}
 			const r = await send("Page.printToPDF", {
 				paperWidth: w * MM,
 				paperHeight: h * MM,
@@ -170,7 +177,7 @@ export async function createPdf(browser, a, cwd) {
 	const hasText = typeof a.content === "string" && a.content.trim();
 	if (!source === !hasText) throw new Error("Give either source (a .html, .md or .tex file) or content.");
 	if (source && !(fs.existsSync(source) && fs.statSync(source).isFile())) throw new Error(`No file at ${source}`);
-	const format = source ? FORMATS[path.extname(source).slice(1).toLowerCase()] : a.format || "markdown";
+	const format = source ? FORMATS[path.extname(source).slice(1).toLowerCase()] : a.format || (/^\s*</.test(a.content) ? "html" : "markdown");
 	if (!["html", "markdown", "latex"].includes(format)) throw new Error("The source must be a .html, .md or .tex file.");
 	if (!source && !a.output) throw new Error("Give output, the path for the PDF.");
 	const out = path.resolve(base, String(a.output || source.replace(/\.[^.\\/]+$/, ".pdf")));

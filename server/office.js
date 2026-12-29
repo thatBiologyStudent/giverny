@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { scratchTab } from "./docs.js";
 import { pageTools, readDocument, readSlides } from "./office-extract.js";
 import { markdownPage, sourceOf, withHead } from "./pdf.js";
+import { readSheets, sheetPage, writeSource, writeXlsx } from "./sheets.js";
 
 const require = createRequire(import.meta.url);
 const chartsScript = () => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "charts.js"), "utf8");
@@ -210,6 +211,7 @@ export async function createSlides(browser, a, cwd) {
 			return views;
 		},
 	});
+	if (read.slides.some((s) => s.items?.some((x) => x.data?.series?.some((y) => y.errors)))) read.notes.push("Error bars are not taken over into PowerPoint charts. For a chart that needs them, use a figure made with make_image.");
 	writeOut(src.out, await buildSlides(read));
 	return { file: src.out, source: src.source || keepSource(src, ".slides.html"), count: read.slides.length, notes: read.notes, views: read.views };
 }
@@ -255,6 +257,14 @@ export async function capturePage(browser, url, { width = 1280, height = 800, fr
 				const b = await evalJs(`(() => { const s = document.querySelectorAll("section.slide"); const a = s[${i}].getBoundingClientRect(); const b = s[Math.min(s.length - 1, ${i + step - 1})].getBoundingClientRect(); return { x: a.left + scrollX, y: a.top + scrollY, width: a.width, height: b.bottom - a.top }; })()`);
 				views.push({ from: i + 1, to: Math.min(n, i + step), data: await shoot(b, scale) });
 			}
+		} else if (await evalJs("!!window.__givernyPaper?.()")) {
+			// A poster or figure: all of it in one picture, and a poster's halves larger so that text can be read.
+			const b = await evalJs(`(() => { document.body.style.margin = "0"; window.__givernyCharts?.drawAll(); const r = document.body.getBoundingClientRect(); const p = window.__givernyPaper(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, poster: p.kind === "poster", over: p.over }; })()`);
+			const { poster, over, ...clip } = b;
+			views.push({ data: await shoot(clip, Math.min(poster ? 1 : 2, 1300 / Math.max(clip.width, clip.height))) });
+			if (poster) for (const i of [0, 1]) views.push({ data: await shoot({ ...clip, y: clip.y + (i * clip.height) / 2, height: clip.height / 2 }, Math.min(1, 1600 / clip.width)) });
+			views.height = Math.round(clip.height);
+			views.over = over;
 		} else {
 			const h = await evalJs("Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0)");
 			if (each) views.push({ data: await shoot({ x: 0, y: 0, width, height: Math.min(h, 8000) }, scale) });
@@ -262,7 +272,7 @@ export async function capturePage(browser, url, { width = 1280, height = 800, fr
 			views.height = h;
 		}
 		const errors = await evalJs("[...(window.__givernyErrors || []), ...(window.__givernyCharts?.errors || [])].slice(0, 12)");
-		return { views, slides: n, height: views.height || 0, errors: errors || [] };
+		return { views, slides: n, height: views.height || 0, errors: [...(errors || []), ...(views.over > 1 ? [`The content is ${views.over} mm too large for the page and is cut off.`] : [])] };
 	});
 }
 
@@ -396,4 +406,122 @@ export async function createDocument(browser, a, cwd) {
 	writeOut(src.out, await buildDocument(read, { size, margin, landscape: !!a.landscape, pageNumbers: a.page_numbers !== false }));
 	if (read.blocks.some((b) => b.type === "toc")) read.notes.push("Word fills in the table of contents when the file is opened (it asks to update fields).");
 	return { file: src.out, source: src.source || keepSource(src, src.format === "markdown" ? ".document.md" : ".document.html"), notes: read.notes };
+}
+
+// ---------- spreadsheets ----------
+/** Makes an .xlsx from a spreadsheet source (sheets.js). Returns { file, source, notes, sheets, views }. */
+export async function createSheet(browser, a, cwd) {
+	const base = cwd || process.cwd();
+	const source = a.source ? path.resolve(base, String(a.source)) : null;
+	const text = a.content && typeof a.content === "object" ? JSON.stringify(a.content) : typeof a.content === "string" && a.content.trim() ? a.content : "";
+	if (!source === !text) throw new Error("Give either source (a .sheet.json file) or content.");
+	if (source && !(fs.existsSync(source) && fs.statSync(source).isFile())) throw new Error(`No file at ${source}`);
+	if (!source && !a.output) throw new Error("Give output, the path for the .xlsx file.");
+	const out = path.resolve(base, String(a.output || source.replace(/(\.sheet)?\.json$/i, "").concat(".xlsx")));
+	if (path.extname(out).toLowerCase() !== ".xlsx") throw new Error("output must end in .xlsx");
+	const book = readSheets(source ? fs.readFileSync(source, "utf8") : text, source ? path.dirname(source) : path.dirname(out));
+	writeOut(out, await writeXlsx(book));
+	let kept = source;
+	if (!kept) {
+		kept = out.replace(/\.xlsx$/i, ".sheet.json");
+		writeOut(kept, writeSource(JSON.parse(text)));
+	}
+	return { file: out, source: kept, notes: book.notes, sheets: book.sheets.map((s) => s.name), views: browser?.exe ? await htmlViews(browser, sheetPage(book, { print: true }), path.dirname(out)) : [] };
+}
+async function htmlViews(browser, html, dir) {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-view-"));
+	try {
+		const page = path.join(tmp, "page.html");
+		fs.writeFileSync(page, withHead(html, dir, "view", chartsTag()));
+		return (await capturePage(browser, pathToFileURL(page).href, { width: 1100, height: 400 })).views.slice(0, 4);
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+}
+
+// ---------- pictures ----------
+let crcTable = null;
+const crc32 = (buf) => {
+	crcTable ||= Array.from({ length: 256 }, (_, n) => {
+		for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+		return n >>> 0;
+	});
+	let c = 0xffffffff;
+	for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+};
+/** Writes the resolution into a PNG, so that it is placed at its real size. */
+export function pngWithDpi(png, dpi) {
+	const body = Buffer.alloc(13);
+	body.write("pHYs", 0, "latin1");
+	const perMeter = Math.round(dpi / 0.0254);
+	body.writeUInt32BE(perMeter, 4);
+	body.writeUInt32BE(perMeter, 8);
+	body[12] = 1;
+	const chunk = Buffer.alloc(21);
+	chunk.writeUInt32BE(9, 0);
+	body.copy(chunk, 4);
+	chunk.writeUInt32BE(crc32(body), 17);
+	return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]); // right after the header
+}
+/** Saves a figure, poster, slide or page as PNG or JPEG: { files, width, height, dpi, notes, view }. */
+export async function createImage(browser, a, cwd) {
+	const base = cwd || process.cwd();
+	const ext = path.extname(String(a.output || ".png")).toLowerCase();
+	if (![".png", ".jpg", ".jpeg"].includes(ext)) throw new Error("output must end in .png or .jpg");
+	const svg = a.source && /\.svg$/i.test(a.source);
+	const src = svg ? null : sourceOf(a, cwd, ext);
+	const file = svg ? path.resolve(base, String(a.source)) : null;
+	if (svg && !fs.existsSync(file)) throw new Error(`No file at ${file}`);
+	const out = src ? src.out : path.resolve(base, String(a.output || a.source.replace(/\.svg$/i, ext)));
+	if (src?.format === "latex") throw new Error("Pictures are made from HTML, Markdown or SVG.");
+	const html = svg ? `<!doctype html><html><head></head><body style="margin:0"><div id="only" style="display:inline-block;line-height:0">${fs.readFileSync(file, "utf8").replace(/<\?xml[\s\S]*?\?>|<!DOCTYPE[^>]*>/gi, "")}</div></body></html>` : src.format === "markdown" ? markdownPage(src.text) : src.text;
+	const dpi = Math.round(Number(a.dpi) || 300);
+	if (!(dpi >= 50 && dpi <= 1200)) throw new Error("dpi must be between 50 and 1200.");
+	const only = a.slide ? Math.max(1, Math.floor(Number(a.slide))) : 0;
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-image-"));
+	try {
+		const page = path.join(tmp, "page.html");
+		fs.writeFileSync(page, withHead(html, svg ? path.dirname(file) : src.dir, "image", chartsTag()));
+		return await scratchTab(browser, async ({ send, evalJs, goto }) => {
+			await send("Emulation.setDeviceMetricsOverride", { width: Math.min(4000, Math.max(200, Number(a.width) || 1280)), height: 800, deviceScaleFactor: 1, mobile: false });
+			await goto(pathToFileURL(page).href);
+			const boxes = await evalJs(`(async () => {
+				await document.fonts?.ready;
+				await Promise.race([Promise.all([...document.images].map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 10000))]);
+				await new Promise((r) => setTimeout(r, 300));
+				const slides = [...document.querySelectorAll("section.slide")];
+				const p = window.__givernyPaper?.();
+				if (p || slides.length) document.body.style.margin = "0";
+				window.__givernyCharts?.drawAll();
+				const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; };
+				const over = window.__givernyPaper?.()?.over || 0;
+				if (slides.length) return { over, list: slides.map(box) };
+				const el = document.getElementById("only") || (p ? document.body : null);
+				return { over, list: [el ? box(el) : { x: 0, y: 0, width: innerWidth, height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) }] };
+			})()`);
+			const list = only ? boxes.list.slice(only - 1, only) : boxes.list;
+			if (!list.length) throw new Error(`There are only ${boxes.list.length} slides.`);
+			const big = list.reduce((m, b) => (b.width * b.height > m.width * m.height ? b : m));
+			// Browsers cannot draw pictures of any size.
+			const scale = Math.min(dpi / 96, 14000 / Math.max(big.width, big.height), Math.sqrt(1.1e8 / (big.width * big.height)));
+			const real = Math.round(scale * 96);
+			const png = ext === ".png";
+			const files = [];
+			if (a.transparent && png) await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
+			for (const [i, clip] of list.entries()) {
+				const data = Buffer.from((await send("Page.captureScreenshot", { format: png ? "png" : "jpeg", ...(png ? {} : { quality: 95 }), captureBeyondViewport: true, clip: { ...clip, scale } })).data, "base64");
+				const to = list.length > 1 ? out.replace(/(\.[^.]+)$/, `-${i + 1}$1`) : out;
+				writeOut(to, png ? pngWithDpi(data, real) : data);
+				files.push(to);
+			}
+			const view = (await send("Page.captureScreenshot", { format: "jpeg", quality: 82, captureBeyondViewport: true, clip: { ...list[0], scale: Math.min(2, 1100 / Math.max(list[0].width, list[0].height)) } })).data;
+			const notes = [];
+			if (real < dpi - 1) notes.push(`${dpi} dpi would be too large a picture here; it has ${real} dpi. A PDF has no such limit.`);
+			if (boxes.over > 1) notes.push(`The content is ${boxes.over} mm too large for the page and is cut off.`);
+			return { files, width: Math.round(list[0].width * scale), height: Math.round(list[0].height * scale), dpi: real, notes, view, source: src?.source || file || keepSource(src, ".html") };
+		});
+	} finally {
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
 }

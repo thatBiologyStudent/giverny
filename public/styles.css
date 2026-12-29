@@ -701,7 +701,11 @@ html.os-darwin.desktop #app.collapsed #topbar { padding-left: 84px; }
 .cv-pop { position: absolute; z-index: 20; width: 310px; max-width: calc(100% - 16px); display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--panel); border: 1px solid var(--border-2); border-radius: 14px; box-shadow: var(--shadow); }
 .cv-where { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-pop textarea { width: 100%; resize: vertical; border: 1px solid var(--border-2); border-radius: 9px; background: var(--input); color: var(--text); font: 13.5px/1.45 var(--sans); padding: 7px 9px; outline: none; }
-.cv-pop textarea:focus { border-color: var(--accent); }
+.cv-pop input { width: 100%; border: 1px solid var(--border-2); border-radius: 9px; background: var(--input); color: var(--text); font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 7px 9px; outline: none; }
+.pi:disabled { opacity: .55; cursor: default; }
+.cv-styles { display: flex; flex-direction: column; margin: 10px 0; } .cv-style { display: flex; align-items: center; gap: 12px; padding: 9px 0; } .cv-style + .cv-style { border-top: 1px solid var(--border); } .cv-style span { flex: 1; min-width: 0; } .cv-style small { display: block; color: var(--faint); }
+.sugg-chips .cv-look { display: inline-flex; align-items: center; gap: 7px; }
+.cv-pop textarea:focus, .cv-pop input:focus { border-color: var(--accent); }
 .cv-row { display: flex; align-items: center; gap: 6px; } .cv-row .spacer { flex: 1; }
 .cv-row .btn { padding: 4px 11px; font-size: 13px; }
 .link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; } .link:hover { text-decoration: underline; }

@@ -10,8 +10,43 @@ section.slide:last-of-type { break-after: auto; }
 .slide .notes, .footnote-text { display: none !important; }
 .chart { min-height: 40px; }
 .chart > svg { display: block; width: 100%; height: 100%; overflow: visible; }
-@media print { :root:has(section.slide) body { margin: 0; } }`;
+@media print { :root:has(section.slide) body { margin: 0; } }
+body.poster, body.figure { box-sizing: border-box; position: relative; margin: 0; background-color: #fff; }
+body.poster { overflow: hidden; }`;
 	(document.head || document.documentElement).prepend(css);
+
+	// Posters and figures have a real size on paper: <body class="poster" data-size="a0 landscape">, <body class="figure" data-width="180">.
+	const PAPER = { a0: [841, 1189], a1: [594, 841], a2: [420, 594], a3: [297, 420], a4: [210, 297] };
+	const paper = () => {
+		const b = document.body;
+		if (b?.classList.contains("poster")) {
+			const t = (b.dataset.size || "a0").toLowerCase();
+			const m = /([\d.]+)\s*(mm|cm|in)?\s*[x×]\s*([\d.]+)\s*(mm|cm|in)?/.exec(t);
+			const k = { mm: 1, cm: 10, in: 25.4 }[m?.[4] || m?.[2] || "mm"];
+			let [w, h] = m ? [m[1] * k, m[3] * k] : PAPER[/a[0-4]/.exec(t)?.[0]] || PAPER.a0;
+			if (!m && /landscape/.test(t)) [w, h] = [h, w];
+			return { kind: "poster", w: Math.min(3000, Math.max(50, w)), h: Math.min(3000, Math.max(50, h)) };
+		}
+		if (b?.classList.contains("figure")) return { kind: "figure", w: Math.min(1000, Math.max(20, parseFloat(b.dataset.width) || 180)), h: null };
+		return null;
+	};
+	const sized = () => {
+		const p = paper();
+		if (!p) return;
+		const st = document.createElement("style");
+		st.textContent = `body.${p.kind} { width: ${p.w}mm !important; ${p.h ? `height: ${p.h}mm !important;` : ""} }`;
+		document.head.append(st);
+	};
+	document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", sized) : sized();
+	/** The page's size on paper in mm, or null: { kind, w, h, over } (over: what sticks out at the bottom or right, in mm). */
+	window.__givernyPaper = () => {
+		const p = paper();
+		if (!p) return null;
+		const b = document.body;
+		const mm = 25.4 / 96;
+		if (!p.h) return { ...p, h: Math.ceil(b.offsetHeight * mm * 10) / 10, over: Math.max(0, Math.round((b.scrollWidth - b.clientWidth) * mm)) };
+		return { ...p, over: Math.max(0, Math.round(Math.max(b.scrollHeight - b.clientHeight, b.scrollWidth - b.clientWidth) * mm)) };
+	};
 
 	const NS = "http://www.w3.org/2000/svg";
 	const PALETTE = ["#2f7f79", "#e08e45", "#5470b8", "#c0566b", "#8aa83b", "#7c5ba6", "#3f9fc4", "#a37b4c"];
@@ -23,7 +58,7 @@ section.slide:last-of-type { break-after: auto; }
 		const c = JSON.parse(raw);
 		const type = c.type === "donut" ? "doughnut" : c.type || "column";
 		if (!TYPES.includes(type)) throw new Error(`unknown chart type ${type}`);
-		const series = (c.series || [{ name: "", values: c.values || [] }]).map((s) => ({ name: String(s.name ?? ""), x: s.x?.map(num), values: (s.values || s.data || s.y || []).map(num) }));
+		const series = (c.series || [{ name: "", values: c.values || [] }]).map((s) => ({ name: String(s.name ?? ""), x: s.x?.map(num), values: (s.values || s.data || s.y || []).map(num), ...(Array.isArray(s.errors) ? { errors: s.errors.map((e) => (Array.isArray(e) ? [num(e[0]) || 0, num(e[1]) || 0] : [num(e) || 0, num(e) || 0])) } : {}) }));
 		const n = Math.max(0, ...series.map((s) => s.values.length));
 		if (!n) throw new Error("no values");
 		const root = getComputedStyle(el);
@@ -106,7 +141,7 @@ section.slide:last-of-type { break-after: auto; }
 		const cols = c.labels.length;
 		const sums = stack ? c.labels.map((_, i) => c.series.reduce((s, x) => s + Math.max(0, x.values[i] || 0), 0)) : [];
 		const low = stack ? c.labels.map((_, i) => c.series.reduce((s, x) => s + Math.min(0, x.values[i] || 0), 0)) : [];
-		const all = c.series.flatMap((s) => s.values).filter((v) => v !== null).concat(sums, low);
+		const all = c.series.flatMap((s) => s.values).filter((v) => v !== null).concat(sums, low, stack ? [] : c.series.flatMap((s) => (s.errors || []).flatMap(([a, b], i) => (s.values[i] === null || s.values[i] === undefined ? [] : [s.values[i] - a, s.values[i] + b]))));
 		const zero = bars || c.type === "area" || Math.min(...all) < Math.max(...all) * 0.4;
 		const y = nice(c.min ?? Math.min(...all, zero ? 0 : Infinity), c.max ?? Math.max(...all, zero ? 0 : -Infinity));
 		const scatter = c.type === "scatter";
@@ -133,6 +168,13 @@ section.slide:last-of-type { break-after: auto; }
 			const every = flat ? 1 : Math.max(1, Math.ceil((Math.max(...c.labels.map(wide)) + fs) / band));
 			c.labels.forEach((t, i) => i % every === 0 && (flat ? label(left - fs * 0.5, mid(i) + fs * 0.35, t, { "text-anchor": "end" }) : label(mid(i), base + fs * 1.3, t)));
 		}
+		// Error bars: "errors" of a series, one number or [below, above] for each value.
+		const whisker = (at, v, e, size) => {
+			if (!e || stack || (!e[0] && !e[1])) return;
+			const [a, b] = [vy(v - e[0]), vy(v + e[1])];
+			const t = Math.min(size, fs * 0.45);
+			add("path", { d: flat ? `M${a} ${at}H${b}M${a} ${at - t}V${at + t}M${b} ${at - t}V${at + t}` : `M${at} ${a}V${b}M${at - t} ${a}H${at + t}M${at - t} ${b}H${at + t}`, fill: "none", stroke: "currentColor", "stroke-width": Math.max(1, fs / 11) });
+		};
 		if (bars) {
 			const k = stack ? 1 : c.series.length;
 			const w = (band * 0.7) / k;
@@ -149,7 +191,8 @@ section.slide:last-of-type { break-after: auto; }
 					const p = mid(i) - band * 0.35 + (stack ? 0 : j * w);
 					const [a, b] = [vy(from), vy(to)].sort((m, n) => m - n);
 					add("rect", flat ? { x: a, y: p, width: Math.max(0.5, b - a), height: w * 0.94 } : { x: p, y: a, width: w * 0.94, height: Math.max(0.5, b - a) }).setAttribute("fill", c.colors[(c.series.length === 1 ? 0 : j) % 8]);
-					if (c.showValues) flat ? label(b + fs * 0.4, p + w / 2 + fs * 0.3, fmt(v, c), { "text-anchor": "start" }) : label(p + w * 0.47, a - fs * 0.35, fmt(v, c));
+					whisker(p + w * 0.47, v, s.errors?.[i], w * 0.3);
+					if (c.showValues) flat ? label(b + fs * 0.4 + (s.errors?.[i] ? vy(v + s.errors[i][1]) - vy(v) : 0), p + w / 2 + fs * 0.3, fmt(v, c), { "text-anchor": "start" }) : label(p + w * 0.47, a - fs * 0.35 - (s.errors?.[i] ? vy(v) - vy(v + s.errors[i][1]) : 0), fmt(v, c));
 				});
 			});
 		} else {
@@ -159,12 +202,13 @@ section.slide:last-of-type { break-after: auto; }
 				const pts = s.values.map((v, i) => {
 					if (v === null) return null;
 					const val = stack ? (under[i] += v) : v;
-					return [scatter ? left + (((s.x?.[i] ?? i + 1) - xr.a) / (xr.b - xr.a)) * (right - left) : mid(i), vy(val), stack ? vy(val - v) : vy(Math.max(y.a, 0)), v];
+					return [scatter ? left + (((s.x?.[i] ?? i + 1) - xr.a) / (xr.b - xr.a)) * (right - left) : mid(i), vy(val), stack ? vy(val - v) : vy(Math.max(y.a, 0)), v, s.errors?.[i]];
 				}).filter(Boolean);
 				if (!pts.length) return;
 				const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join("");
 				if (c.type === "area") add("path", { d: `${line}${[...pts].reverse().map((p) => `L${p[0]} ${p[2]}`).join("")}Z`, fill: color, "fill-opacity": 0.55 });
 				if (!scatter) add("path", { d: line, fill: "none", stroke: color, "stroke-width": Math.max(1.5, fs / 6), "stroke-linejoin": "round" });
+				for (const p of pts) whisker(p[0], p[3], p[4], fs);
 				if (c.type !== "area") for (const p of pts) add("circle", { cx: p[0], cy: p[1], r: Math.max(2, fs / 4.5), fill: color });
 				if (c.showValues) for (const p of pts) label(p[0], p[1] - fs * 0.6, fmt(p[3], c));
 			});

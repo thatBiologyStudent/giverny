@@ -11,6 +11,7 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { TREE_IGNORE } from "./files.js";
 import { markdownPage } from "./pdf.js";
+import { readSheets, sheetPage } from "./sheets.js";
 import { Versions } from "./versions.js";
 
 // On screen a Markdown file looks like a document on paper.
@@ -19,8 +20,20 @@ const markdownDoc = (md) => markdownPage(md).replace("</head><body>", '</head><b
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const TYPES = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json; charset=utf-8", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", ico: "image/x-icon", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", pdf: "application/pdf", csv: "text/csv; charset=utf-8", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8", wasm: "application/wasm", xml: "application/xml" };
 const FRAME = { "Content-Security-Policy": "frame-ancestors http://127.0.0.1:* http://localhost:*" };
+/** The source of a spreadsheet, see sheets.js. */
+export const isSheet = (p) => /\.sheet\.json$/i.test(p);
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
 const KINDS = { html: "page", htm: "page", svg: "image", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", pdf: "document", docx: "document", pptx: "slides", xlsx: "sheet", md: "document" };
+
+const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+/** A spreadsheet source as a page. Mistakes in it are shown instead. */
+function sheetView(text, dir, load, print) {
+	try {
+		return sheetPage(readSheets(text, dir, load), { print });
+	} catch (e) {
+		return `<!doctype html><html><head><title>Spreadsheet</title></head><body style="font:15px system-ui,sans-serif;padding:40px;color:#8a2b20"><b>This spreadsheet can't be shown yet.</b><p>${escHtml(e.message)}</p><script>addEventListener("load",()=>{throw new Error(${JSON.stringify(e.message).replace(/</g, "\\u003c")})})</script></body></html>`;
+	}
+}
 
 /** The script every previewed page gets: charts, comments, fitting slides to the window, reloading. */
 export const frameScript = () => ["charts.js", "canvas-frame.js"].map((f) => fs.readFileSync(path.join(PUBLIC, f), "utf8")).join("\n");
@@ -42,10 +55,11 @@ export function insideOf(root, rel) {
 	return full;
 }
 
-/** What an HTML file is: slides (section.slide), a document (body.document) or a page. */
+/** What an HTML file is: slides (section.slide), a document, poster or figure (class of body) or a page. */
 export function htmlKind(text) {
 	if (/<section[^>]*\bclass\s*=\s*["'][^"']*\bslide\b/i.test(text)) return "slides";
-	if (/<body[^>]*\bclass\s*=\s*["'][^"']*\bdocument\b/i.test(text)) return "document";
+	const body = /<body[^>]*\bclass\s*=\s*["'][^"']*\b(document|poster|figure)\b/i.exec(text);
+	if (body) return body[1].toLowerCase();
 	return "page";
 }
 /** Everything in a project that can be shown, newest first: { path, kind, mtime }. */
@@ -64,11 +78,12 @@ export function viewables(root, limit = 60) {
 				if (depth < 5) walk(rel, depth + 1);
 				continue;
 			}
-			let kind = KINDS[extOf(e.name)];
+			const sheet = isSheet(rel);
+			let kind = sheet ? "sheet" : KINDS[extOf(e.name)];
 			if (!kind || !e.isFile()) continue;
 			const full = path.join(root, rel);
 			if (kind === "page") kind = htmlKind(head(full, 200000));
-			out.push({ path: rel, kind, source: /^(html?|md)$/.test(extOf(rel)), mtime: fs.statSync(full).mtimeMs });
+			out.push({ path: rel, kind, source: sheet || /^(html?|md)$/.test(extOf(rel)), mtime: fs.statSync(full).mtimeMs });
 		}
 	};
 	walk("", 0);
@@ -204,6 +219,10 @@ class Project extends EventEmitter {
 		if (old) {
 			const data = this.versionsOf(old[1])?.read(old[2], old[3]);
 			if (!data) return send(404, "This version has no such file.");
+			if (isSheet(old[3])) {
+				const at = path.posix.dirname(old[3]);
+				return send(200, inject(sheetView(data.toString("utf8"), path.join(this.root, at), (f) => this.versionsOf(old[1])?.read(old[2], at === "." ? f : `${at}/${f}`) || null)), TYPES.html);
+			}
 			if (extOf(old[3]) === "md") return send(200, inject(markdownDoc(data.toString("utf8"))), TYPES.html);
 			return send(200, /^html?$/.test(extOf(old[3])) ? inject(data.toString("utf8")) : data, TYPES[extOf(old[3])] || "application/octet-stream");
 		}
@@ -216,6 +235,7 @@ class Project extends EventEmitter {
 		}
 		if (!file || !fs.existsSync(file)) return send(404, "Not found");
 		const type = TYPES[extOf(file)] || "application/octet-stream";
+		if (isSheet(file) && url.searchParams.has("__giverny_file")) return send(200, inject(sheetView(fs.readFileSync(file, "utf8"), path.dirname(file), null, url.searchParams.has("__giverny_print"))), TYPES.html);
 		// Markdown and pictures get a page around them, so they can be looked at and commented on.
 		if (url.searchParams.has("__giverny_file") && extOf(file) === "md") return send(200, inject(markdownDoc(fs.readFileSync(file, "utf8"))), TYPES.html);
 		if (url.searchParams.has("__giverny_file") && type.startsWith("image/")) return send(200, inject(`<!doctype html><html><head></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#e9eeec"><img src="?__giverny_raw" style="max-width:100%" alt=""></body></html>`), TYPES.html);

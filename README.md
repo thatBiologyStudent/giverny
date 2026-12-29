@@ -32,6 +32,9 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 | `edit_pdf` | Reorders, merges and turns pages; adds text, images and page numbers; highlights; fills in forms |
 | `make_slides` | Makes a PowerPoint file whose text, tables and charts stay editable |
 | `make_document` | Makes a Word file with real headings, tables, footnotes and a table of contents |
+| `make_sheet` | Makes an Excel file with live formulas, number formats and charts |
+| `make_image` | Saves a figure or poster as PNG or JPEG at its real size, for example 180 mm wide at 300 dpi |
+| `saved_style` | Uses a look you saved earlier |
 | `pdf_info` | Page count and sizes, title, form fields |
 | `search_pubmed` | Searches PubMed by plain words or PubMed syntax |
 | `read_pubmed` | Abstracts, ready BibTeX entries, and the full text of open-access papers |
@@ -43,16 +46,17 @@ You see the same document in the side panel, and it is redrawn when the file cha
 
 ## Canvas: make something and point at what to change
 
-The third tab next to Work and Code is for things you want to look at: a web app, a slide deck, a document. Say what you
-want; the preview fills the window and the chat sits beside it.
+The third tab next to Work and Code is for things you want to look at: a web app, a slide deck, a document, a spreadsheet, a
+poster or a figure for a paper. Say what you want; the preview fills the window and the chat sits beside it.
 
 - **Comment on the preview.** Click something, or draw a box around it, and write what should change. The agent gets
-  the exact place. Small text changes you can make yourself, right there.
+  the exact place. Small text changes and single spreadsheet cells you can change yourself, right there.
 - **Versions.** Every round is kept. Look at an older one, or go back to it.
 - **Run it.** Start, restart and stop an app with a button, and see it at phone and tablet width.
-- **Export** to PowerPoint, Word, PDF or PNG.
+- **Export** to PowerPoint, Word, Excel, PDF or PNG. Posters (A0 to A4) and figures keep their real size on paper.
+- **Save the style** of something you like and start the next project with it.
 
-Slides and documents made in a Work or Code chat have an **Open in canvas** button. You don't have to use it:
+What a Work or Code chat makes gets an **Open in canvas** button. You don't have to use it:
 "make me ten slides about herons" works in any chat and gives you the file.
 
 ## For code
@@ -143,7 +147,7 @@ The switch at the top of the sidebar picks a space.
 - **Code** works in a project folder. Sessions are grouped by project.
 - **Work** is a plain chat without access to your files or shell. Web search and your Mistral connectors stay on, so
   it can look through your Le Chat conversations once that connector is connected.
-- **Canvas** makes web apps, slides and documents next to a large preview. Each project gets its own folder in
+- **Canvas** makes web apps, slides, documents, spreadsheets, posters and figures next to a large preview. Each project gets its own folder in
   `~/.giverny/canvas`, and the agent has the same tools and approvals as in Code. Chats opened from Work or Code with
   **Open in canvas** (or `/canvas`) keep their files where they are.
 
@@ -153,6 +157,11 @@ How the canvas works:
   the agent change the source and export again: edits you make in PowerPoint or Word do not flow back.
 - In PowerPoint and Word files, text, tables and charts are real. Effects Office doesn't know are left out or
   drawn as a picture, and Giverny lists what it noticed. Fonts must be installed on the computer that opens the file.
+- Spreadsheets come from a small JSON file with rows, formulas, styles and charts. Giverny calculates about 150 of Excel's
+  functions for the preview; others go into the file unchanged and show as ƒ until Excel works them out. An Excel file you
+  already have is not edited in place: the agent reads it and makes a new one.
+- Error bars appear in figures, posters and PDFs, but not in PowerPoint charts.
+- Saved styles are in `~/.giverny/styles`: the CSS, an example of the markup and the pictures used. Backups include them.
 - Previews run on your machine, on an address of their own, separate from Giverny's window. An app you
   start runs with your user account's rights, like any `npm run dev`. API keys in Giverny's environment are not passed on.
 - Versions are copies in `~/.giverny/canvas-versions`: the last 150 per project, without `node_modules` and files over
@@ -231,7 +240,8 @@ The document tools are on by default (Settings → Browser → Document tools).
   the file, but covered or replaced words are only hidden: it is **not a redaction tool**. Password-protected PDFs
   are refused, and form fields take Western European characters only.
 - Scans hold no text, so the agent looks at them with `view_document`.
-- In plan mode, `create_pdf`, `edit_pdf`, `crop_figures`, `make_slides` and `make_document` are refused.
+- In plan mode, `create_pdf`, `edit_pdf`, `crop_figures`, `make_slides`, `make_document`, `make_sheet`, `make_image` and
+  `saved_style` (it can copy pictures into the project) are refused.
 
 ### Settings
 
@@ -345,7 +355,9 @@ server/docs.js      attachments, Office/LibreOffice → PDF conversion, page cap
 server/pdf-edit.js  edit_pdf and pdf_info, with pdf-lib (server/vendor, MIT)
 server/figures.js   find_figures and crop_figures; the page work is in public/figures.js
 server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX compiled with the installed TeX
-server/office.js    make_slides and make_document: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
+server/office.js    make_slides, make_document and make_image: HTML → .pptx (PptxGenJS) and .docx (docx); office-extract.js reads the page
+server/sheets.js    make_sheet: JSON → .xlsx and the preview page; formulas.js calculates
+server/styles.js    saved styles
 server/canvas.js    preview servers of the canvas: files, live reload, the started app behind a proxy
 server/canvas-sessions.js  what a chat's canvas shows, comments, export
 server/versions.js  the versions of canvas projects

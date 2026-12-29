@@ -64,6 +64,10 @@ const ICONS = {
 	clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2",
 	alert: "M12 4 3 20h18zM12 10v4M12 17h.01",
 	slides: "M4 5h16v11H4zM12 16v4M8 20h8",
+	table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
+	poster: "M6 3h12v18H6zM9 7h6M9 11h6v6H9z",
+	chart: "M4 4v16h16M8 16v-5M12 16V8M16 16v-7",
+	palette: "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2-.5-1.4.3-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10zM7.5 12h.01M9.5 8h.01M14.5 8h.01",
 	"arrow-left": "M19 12H5M11 6l-6 6 6 6",
 	"arrow-right": "M5 12h14M13 6l6 6-6 6",
 	file: "M6 3h8l4 4v14H6zM14 3v4h4",
@@ -105,6 +109,8 @@ const S = {
 	history: [],
 	logs: [],
 	space: ["work", "canvas"].includes(localStorage.getItem("acp-space")) ? localStorage.getItem("acp-space") : "code",
+	canvasStyle: "", // the saved style it starts with
+	canvasStyles: null,
 	canvasKind: "web", // what the next Canvas project makes
 	draftCwd: null, // folder chosen for the next Code session
 	draftDirs: [], // extra folders for the next Code session
@@ -522,14 +528,15 @@ function madeFiles(cs, tools) {
 	for (const t of tools) {
 		const d = t.data;
 		if (d.status !== "completed") continue;
-		for (const df of d.diffs) if (/\.(html?|svg)$/i.test(df.path)) add(df.path);
-		const made = /(?:^|\n)(?:Made|Wrote) (.+?\.(?:pptx|docx|pdf))\b/.exec(d.text || "");
-		if (made && /make_slides|make_document|create_pdf|edit_pdf/.test(`${d.title} ${d.toolName || ""}`)) add(made[1]);
+		for (const df of d.diffs) if (/\.(html?|svg|sheet\.json)$/i.test(df.path)) add(df.path);
+		const made = /(?:^|\n)(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g))\b/.exec(d.text || "");
+		if (made && /make_(slides|document|sheet|image)|create_pdf|edit_pdf/.test(`${d.title} ${d.toolName || ""}`)) add(made[1]);
 	}
 	// The design source and its result are one thing.
 	const all = [...out.values()];
-	const stem = (p) => p.replace(/\.[^.\\/]+$/, "").replace(/\.(slides|document)$/, "").toLowerCase();
-	return all.filter((p) => !/\.html?$/i.test(p) || !all.some((q) => q !== p && !/\.html?$/i.test(q) && stem(q) === stem(p)));
+	const stem = (p) => p.replace(/\.[^.\\/]+$/, "").replace(/\.(slides|document|sheet)$/, "").toLowerCase();
+	const source = (p) => /\.(html?|sheet\.json)$/i.test(p);
+	return all.filter((p) => !source(p) || !all.some((q) => q !== p && !source(q) && stem(q) === stem(p)));
 }
 function renderMade(cs, ended) {
 	const files = madeFiles(cs, cs.view.turnTools);
@@ -540,7 +547,7 @@ function renderMade(cs, ended) {
 		h(
 			"div",
 			{ class: "made" },
-			...files.slice(-4).map((p) => h("div", { class: "made-row" }, icon(/pptx$/i.test(p) ? "slides" : /html?$|svg$/i.test(p) ? "globe" : "file"), h("button", { class: "made-name", title: `${p}\nClick to look at it in the side panel`, onclick: () => (/html?$|svg$/i.test(p) ? canvas.open(cs, p) : openDoc(p, 1)) }, rel(p)), h("button", { class: "btn", title: "A large preview with the chat beside it: click on things to say what should change", onclick: () => canvas.open(cs, p) }, "Open in canvas"))),
+			...files.slice(-4).map((p) => h("div", { class: "made-row" }, icon(/pptx$/i.test(p) ? "slides" : /(xlsx|sheet\.json)$/i.test(p) ? "table" : /(png|jpe?g)$/i.test(p) ? "image" : /html?$|svg$/i.test(p) ? "globe" : "file"), h("button", { class: "made-name", title: `${p}\nClick to look at it in the side panel`, onclick: () => (/html?$|svg$|sheet\.json$/i.test(p) ? canvas.open(cs, p) : openDoc(p, 1)) }, rel(p)), h("button", { class: "btn", title: "A large preview with the chat beside it: click on things to say what should change", onclick: () => canvas.open(cs, p) }, "Open in canvas"))),
 		),
 	);
 }
@@ -1094,6 +1101,14 @@ function renderHero() {
 	);
 }
 // Canvas without a project: what do you want to make?
+let stylesAt = 0;
+async function loadStyles() {
+	stylesAt = Date.now();
+	const was = JSON.stringify(S.canvasStyles);
+	S.canvasStyles = await api("GET", "/api/styles").then((r) => r.styles, () => []);
+	if (!S.canvasStyles.some((s) => s.id === S.canvasStyle)) S.canvasStyle = "";
+	if (JSON.stringify(S.canvasStyles) !== was && S.space === "canvas" && !activeCs()) renderHero();
+}
 function renderCanvasStart() {
 	$("#heroTitle").textContent = "What do you want to make?";
 	const a = S.agents.get(S.config?.defaultAgent);
@@ -1108,7 +1123,11 @@ function renderCanvasStart() {
 			),
 		),
 		h("button", { class: "cv-sample", title: "Put this into the message box", onclick: () => (($("#input").value = kind.sample), autosize(), renderComposer(), $("#input").focus()) }, `Try: ${kind.sample}`),
+		S.canvasStyles?.length
+			? h("button", { class: "cv-look", title: "Start with a look you saved", onclick: (e) => popover(e.currentTarget, () => [pi("A new style", () => ((S.canvasStyle = ""), renderHero()), { check: !S.canvasStyle, sub: "The agent designs one that fits" }), h("hr"), ...S.canvasStyles.map((s) => pi(s.name, () => ((S.canvasStyle = s.id), renderHero()), { check: S.canvasStyle === s.id })), h("hr"), pi("Manage styles…", () => canvas.manageStyles(loadStyles), { icon: "gear" })]) }, icon("palette"), `Style: ${S.canvasStyles.find((s) => s.id === S.canvasStyle)?.name || "new"}`, icon("chev-down"))
+			: null,
 	);
+	if (Date.now() - stylesAt > 3000) loadStyles();
 }
 function renderPlan() {
 	const cs = activeCs();
@@ -1374,7 +1393,7 @@ document.addEventListener("mousedown", (e) => {
 const pi = (label, onclick, opts = {}) =>
 	h(
 		"button",
-		{ class: `pi${opts.danger ? " danger" : ""}`, onclick: (e) => (opts.keep || closePopover(), onclick(e)) },
+		{ class: `pi${opts.danger ? " danger" : ""}`, disabled: !!opts.disabled, onclick: (e) => (opts.keep || closePopover(), onclick(e)) },
 		opts.check !== undefined ? h("span", { class: "check" }, opts.check ? icon("check") : null) : opts.icon ? icon(opts.icon) : null,
 		h("span", { class: "grow" }, label, opts.sub ? h("span", { class: "sub" }, opts.sub) : null),
 		opts.right || null,
@@ -1548,7 +1567,7 @@ async function createSession(opts) {
 	const body = { agent: opts.agent || S.config.defaultAgent, space: opts.space || S.space };
 	if (body.space === "code") body.cwd = opts.cwd;
 	if (body.space === "code" && S.draftDirs.length) body.dirs = S.draftDirs.filter((d) => !samePath(d, opts.cwd));
-	if (body.space === "canvas") Object.assign(body, { kind: S.canvasKind, name: opts.name });
+	if (body.space === "canvas") Object.assign(body, { kind: S.canvasKind, name: opts.name, style: S.canvasStyle || undefined });
 	if (Object.keys(draftCfg[body.space]).length) body.config = { ...draftCfg[body.space] };
 	if (hasProject(body.space) && draftPlan) body.plan = true;
 	if (hasProject(body.space) && draftOrch !== null) body.orchestrator = draftOrch;
@@ -4623,7 +4642,7 @@ const SETTINGS_RENDER = {
 			S.settingsMeta?.browserAvailable ? null : h("div", { class: "note warn" }, "No Edge, Chrome or Brave was found, so the agent has no browser and document tools. Install one, or set browserPath in config.json."),
 			setRow("In Code sessions", null, toggleCtl(st.browser?.code !== false, (v) => saveSettings({ browser: { code: v } }))),
 			setRow("In Work sessions", null, toggleCtl(!!st.browser?.work, (v) => saveSettings({ browser: { work: v } }))),
-			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), save figures from them as images (find_figures, crop_figures), make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps), and make PowerPoint and Word files (make_slides, make_document). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
+			setRow("Document tools", "Let the agent read and look at PDF, Word, Excel and PowerPoint files (read_document, view_document), save figures from them as images (find_figures, crop_figures), make and change PDFs (create_pdf from HTML, Markdown or LaTeX; edit_pdf for pages, forms, highlights and stamps), make PowerPoint, Word and Excel files (make_slides, make_document, make_sheet) and pictures of figures (make_image), and use the styles you saved (saved_style). LaTeX needs a TeX installation. Uses the same browser, and Microsoft Office or LibreOffice for exact layouts when installed. Applies to new sessions.", toggleCtl(st.docTools !== false, (v) => saveSettings({ docTools: v }))),
 			h("p", { class: "set-p" }, "Applies to sessions opened after the change. The browser keeps its own profile in ~/.giverny/browser-profile."),
 			h("div", { class: "set-actions" }, h("button", { class: "btn", onclick: () => (closeModal(), openPanel("browser")) }, "Open browser tab")),
 		];
@@ -5190,7 +5209,7 @@ function drawDesktopBar() {
 }
 
 // ---------------- canvas ----------------
-const canvas = setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath });
+const canvas = setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath, openModal, closeModal });
 
 // ---------------- server events ----------------
 function connect() {

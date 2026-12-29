@@ -6,8 +6,9 @@ import path from "node:path";
 import { ATTACH_DIR, OFFICE_EXT, canConvert, capturePage, documentText, extOf } from "./docs.js";
 import { cropFigures, figuresText, findFigures } from "./figures.js";
 import { findAttachment } from "./legacy.js";
-import { DOCUMENT_HOWTO, SLIDES_HOWTO } from "./canvas-sessions.js";
-import { DOC_SIZES, createDocument, createSlides } from "./office.js";
+import { DOCUMENT_HOWTO, PAPER_HOWTO, SLIDES_HOWTO } from "./canvas-sessions.js";
+import { DOC_SIZES, createDocument, createImage, createSheet, createSlides } from "./office.js";
+import { SHEET_HOWTO } from "./sheets.js";
 import { PDF_SIZES, createPdf } from "./pdf.js";
 import { ANCHORS, EDIT_OPS, editPdf, pdfInfo } from "./pdf-edit.js";
 import { PUBMED_TOOLS, readPubmed, searchPubmed } from "./pubmed.js";
@@ -159,7 +160,7 @@ const DOC_TOOLS = [
 			properties: {
 				source: { type: "string", description: "Source file: .html, .md or .tex" },
 				content: { type: "string", description: "The document's text, instead of source" },
-				format: { type: "string", enum: ["markdown", "html", "latex"], description: "What content is written in. Default markdown." },
+				format: { type: "string", enum: ["markdown", "html", "latex"], description: "What content is written in. Default: html when it starts with <, else markdown." },
 				output: { type: "string", description: "Path of the PDF. Default: next to source, with the same name." },
 				title: { type: "string", description: "Markdown: the PDF's title. Default: its first heading." },
 				page_size: { type: "string", enum: PDF_SIZES, description: "HTML and Markdown. Default a4; slides is 16:9. An @page size in the CSS wins." },
@@ -210,9 +211,51 @@ const DOC_TOOLS = [
 		annotations: { readOnlyHint: false, destructiveHint: true },
 	},
 	{
+		name: "make_sheet",
+		description:
+			"Make an Excel file (.xlsx) with live formulas, number formats, styles and real charts. Built in: no openpyxl or pandas. Write the source, a JSON file, with your file tools and pass it as source; without file tools, pass content. To change the spreadsheet later, change the source and call this again. It makes new files; to change an existing Excel file, read it with read_document and build it anew under another name, and tell the user so.\n" +
+			SHEET_HOWTO +
+			"\nReturns pictures of the calculated sheets and a list of formulas that give errors: fix those and make it again.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				source: { type: "string", description: "The source file, name.sheet.json" },
+				content: { type: "string", description: "The JSON, instead of source. It is kept next to the output, so it can be changed later." },
+				output: { type: "string", description: "Path of the .xlsx. Default: next to source, with the same name." },
+			},
+		},
+		annotations: { readOnlyHint: false, destructiveHint: true },
+	},
+	{
+		name: "make_image",
+		description:
+			"Save a figure, poster, slide or page you design as HTML (or an SVG) as a picture, .png or .jpg, at its real size and resolution. For a PDF of it give the same source to create_pdf. Built in: use it instead of matplotlib when a chart is all that is needed.\n" +
+			PAPER_HOWTO +
+			"\nReturns the picture: check it.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				source: { type: "string", description: "The .html, .md or .svg file" },
+				content: { type: "string", description: "The HTML, instead of source. It is kept next to the output, so it can be changed later." },
+				output: { type: "string", description: "Path of the .png or .jpg. Default: next to source, as .png." },
+				dpi: { type: "number", description: "Default 300. Line art for journals: 600." },
+				transparent: { type: "boolean", description: "PNG without a white background; give body.figure the CSS background: none" },
+				slide: { type: "number", description: "Slides: only this one. Default: one picture a slide." },
+				width: { type: "number", description: "Plain pages: window width in pixels. Default 1280." },
+			},
+		},
+		annotations: { readOnlyHint: false, destructiveHint: true },
+	},
+	{
+		name: "saved_style",
+		description: "The looks the user has saved in Giverny (colours, fonts, layouts of earlier slides, documents, posters, figures, pages and spreadsheets). Without a name: the list. With a name: that style's CSS and an example, to use for something new. Call it when the user mentions a saved style, their usual look or their template.",
+		inputSchema: { type: "object", properties: { name: { type: "string", description: "The style's name" } } },
+		annotations: { readOnlyHint: false, destructiveHint: false },
+	},
+	{
 		name: "show_page",
 		description:
-			"Look at a web page, slides or a document of the project (.html, .md, .svg) as the user sees it, or at the running app. Returns pictures and any script errors, and shows it to the user when they have the canvas open. Use it to check your work after every larger change. width 390 shows it as on a phone.",
+			"Look at a web page, slides, a document, poster, figure or spreadsheet of the project (.html, .md, .svg, .sheet.json) as the user sees it, or at the running app. Returns pictures and any script errors, and shows it to the user when they have the canvas open. Use it to check your work after every larger change. width 390 shows it as on a phone.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -348,7 +391,7 @@ const DOC_TOOLS = [
 	...PUBMED_TOOLS,
 ];
 // A chat in the Work space has no project: nothing to run there.
-const docTools = (ctx) => (ctx.canvas && !ctx.noApps ? DOC_TOOLS : DOC_TOOLS.filter((t) => t.name !== "start_app" && (ctx.canvas || t.name !== "show_page")));
+const docTools = (ctx) => DOC_TOOLS.filter((t) => (t.name === "start_app" ? ctx.canvas && !ctx.noApps : t.name === "show_page" ? ctx.canvas : t.name === "saved_style" ? ctx.styles : true));
 const MAX_VIEW = 8; // pages a call: Vibe passes on about 8 pictures a message
 const DOC_EXT = new Set(["pdf", "docx", "doc", "docm", "odt", "rtf", "xlsx", "xls", "xlsm", "ods", "csv", "pptx", "ppt", "pptm", "odp", "png", "jpg", "jpeg", "gif", "webp", "svg"]);
 let onView = null; // index.js shows the document in the side panel
@@ -360,7 +403,26 @@ async function callDocTool(browser, name, a, ctx) {
 	if (name === "check_references") return text(await checkReferences(a, { cwd: ctx.cwd, readText: async (file) => (await readPages(file)).pages.join("\n") }));
 	if (name === "search_pubmed") return text(await searchPubmed(a));
 	if (name === "read_pubmed") return text(await readPubmed(a));
+	if (name === "saved_style") {
+		const all = ctx.styles.list();
+		if (!a.name) return text(all.length ? `Saved styles:\n${all.map((s) => `- ${s.name} (from a ${s.kind})`).join("\n")}\nCall saved_style again with one of these names.` : "The user has not saved any styles yet. They can do it in the canvas, under Styles.");
+		const style = ctx.styles.find(a.name);
+		if (!style) throw new Error(`No saved style “${a.name}”.${all.length ? ` There are: ${all.map((s) => s.name).join(", ")}.` : " There are none yet."}`);
+		return text(ctx.styles.describe(style, ctx.cwd));
+	}
+	if (name === "make_sheet") {
+		const r = await createSheet(browser, a, ctx.cwd);
+		onView?.(r.file, 1, true);
+		const lines = [`Made ${r.file} (${r.sheets.length} sheet${r.sheets.length === 1 ? "" : "s"}, ${kbOf(r.file)} KB) from ${r.source}.`, ...r.notes.map((n) => `- ${n}`)];
+		return { content: [...text(lines.join("\n")).content, ...r.views.map((v) => ({ type: "image", data: v.data, mimeType: "image/jpeg" }))] };
+	}
 	if (!browser.exe) throw new Error("No Edge, Chrome or Brave found to render documents.");
+	if (name === "make_image") {
+		const r = await createImage(browser, a, ctx.cwd);
+		onView?.(r.files[0], 1, true);
+		const lines = [`Made ${r.files[0]} (${r.width} x ${r.height} pixels, ${r.dpi} dpi, ${kbOf(r.files[0])} KB) from ${r.source}.`, ...(r.files.length > 1 ? [`And ${r.files.length - 1} more, up to ${path.basename(r.files.at(-1))}.`] : []), ...r.notes.map((n) => `- ${n}`)];
+		return { content: [...text(lines.join("\n")).content, { type: "image", data: r.view, mimeType: "image/jpeg" }] };
+	}
 	if (name === "create_pdf") {
 		const made = await createPdf(browser, a, ctx.cwd);
 		return showResult(browser, ctx, "Made", made);
@@ -380,6 +442,7 @@ async function callDocTool(browser, name, a, ctx) {
 	if (name === "show_page") {
 		const r = await ctx.canvas.show(ctx.cwd, a);
 		const lines = [r.slides ? `${r.name}: ${r.slides} slides.` : `${r.name}, ${r.height} px tall.${r.height > 6400 ? " Shown: the top 6400 px." : ""}`];
+		lines.push(...(r.notes || []).map((n) => `- ${n}`));
 		if (r.errors.length) lines.push("Errors on the page:", ...r.errors.map((e) => `- ${e}`));
 		return { content: [...text(lines.join("\n")).content, ...r.views.flatMap((v) => (r.slides ? slidePicture(v, r.slides) : [{ type: "image", data: v.data, mimeType: "image/jpeg" }]))] };
 	}
@@ -631,7 +694,7 @@ export async function handleMcp(browser, msg, ctx = {}) {
 			case "initialize":
 				if (ctx.computer) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-computer", version: "0.6.0" }, instructions: COMPUTER_INSTRUCTIONS });
 				if (ctx.memory) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-recall", version: "0.1.0" }, instructions: MEMORY_INSTRUCTIONS });
-				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. For PowerPoint slides use make_slides, for Word files make_document: you design them as HTML and they come out editable. Keep the source file next to the result. When the user just asks for a deck or a document, make it in one go with sensible choices, look at the pictures, fix what is wrong, and then name the file. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
+				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. For PowerPoint slides use make_slides, for Word files make_document: you design them as HTML and they come out editable. For Excel files use make_sheet, with formulas instead of numbers you worked out yourself. For figures and pictures use make_image; posters are HTML too, made into a PDF with create_pdf. When the user mentions a style they saved, get it with saved_style. Keep the source file next to the result. When the user just asks for a deck or a document, make it in one go with sensible choices, look at the pictures, fix what is wrong, and then name the file. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
 				return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-browser", version: "0.3.0" }, instructions: "A real browser the user can watch in their side panel. Use it to open and check web pages and local dev servers. Work from browser_snapshot: it lists the page text and every control with an id like [e12]; click and type by id, and read what changed in the reply. Take screenshots only to check how something looks. To check mobile or responsive layouts, switch it to a phone or tablet with browser_resize, take a screenshot, and switch back to desktop when done." });
 			case "ping":
 				return ok({});

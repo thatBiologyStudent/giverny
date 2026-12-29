@@ -1,15 +1,18 @@
 // The Canvas: a large live preview with the chat beside it. Shows what a chat makes (pages, apps, slides, documents),
 // its versions and its code, and turns a click on the preview into a comment for the agent.
 const DEVICES = [["full", "Full width", 0], ["tablet", "Tablet", 820], ["phone", "Phone", 390]];
-const KIND_NAMES = { page: "Page", slides: "Slides", document: "Document", image: "Image", sheet: "Spreadsheet", app: "App" };
+const KIND_NAMES = { page: "Page", slides: "Slides", document: "Document", image: "Image", sheet: "Spreadsheet", poster: "Poster", figure: "Figure", app: "App" };
 /** What the start page offers. */
 export const CANVAS_KINDS = [
 	{ id: "web", icon: "globe", name: "Web app", sub: "A page, a tool, a small game", hint: "Describe the app or page you want", sample: "A one-page site for a small bakery with opening hours, a map sketch and an order form" },
 	{ id: "slides", icon: "slides", name: "Slides", sub: "For PowerPoint and PDF", hint: "What is the presentation about?", sample: "Eight slides that explain how vaccines work, for a school class, with two charts" },
 	{ id: "document", icon: "file", name: "Document", sub: "For Word and PDF", hint: "What should the document say?", sample: "A two-page project proposal for a neighbourhood garden, with a budget table" },
+	{ id: "sheet", icon: "table", name: "Spreadsheet", sub: "For Excel, with formulas", hint: "What should the spreadsheet work out?", sample: "A monthly budget for a shared flat with three people, who owes whom, and a chart of the costs" },
+	{ id: "poster", icon: "poster", name: "Poster", sub: "A0 to A4, for print", hint: "What is the poster about?", sample: "An A0 conference poster about urban herons with space for my results, two example charts and a clear take-home message" },
+	{ id: "figure", icon: "chart", name: "Figure", sub: "For papers, 300 or 600 dpi", hint: "What should the figure show?", sample: "A two-panel figure, 180 mm wide: growth curves of two strains, and a bar chart with error bars. Use placeholder data and mark it as such" },
 ];
 
-export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath }) {
+export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover, confirmDialog, activeCs, renderAll, renderComposer, sendPrompt, ago, basename, joinPath, openModal, closeModal }) {
 	const views = new Map(); // chat → what its canvas shows
 	const root = $("#canvas");
 	const app = $("#app");
@@ -140,6 +143,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			["page", "app", "", undefined].includes(isApp ? "app" : t.kind) ? btn(v.device === "phone" ? "phone" : v.device === "tablet" ? "tablet" : "monitor", "Screen size", (e) => deviceMenu(e.currentTarget, v)) : null,
 			btn("refresh", "Reload", () => load(address(v), true), { disabled: !address(v) }),
 			btn("clock", "Versions", (e) => versionMenu(e.currentTarget, cs, v), { text: newest ? `v${v.version || newest}` : "", on: v.version ? true : undefined }),
+			btn("palette", "Styles", (e) => styleMenu(e.currentTarget, cs, v), { disabled: !i, title: "Save this look, or use one you saved" }),
 			btn("download", "Export", (e) => exportMenu(e.currentTarget, cs, v), { disabled: !i }),
 		);
 		// An older version on show.
@@ -249,21 +253,63 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	function exportMenu(at, cs, v) {
 		const i = v.info;
 		const item = i.items.find((x) => x.path === i.target.file);
-		const formats = !item?.source || i.target.app ? [] : item.kind === "slides" ? [["pptx", "PowerPoint", "Text, tables and charts stay editable"], ["pdf", "PDF"], ["png", "Images", "One PNG a slide"]] : item.kind === "document" ? [["docx", "Word", "Text, tables and headings stay editable"], ["pdf", "PDF"]] : [["pdf", "PDF"], ["png", "Image", "The whole page as a PNG"]];
+		const formats = !item?.source || i.target.app ? [] : item.kind === "slides" ? [["pptx", "PowerPoint", "Text, tables and charts stay editable"], ["pdf", "PDF"], ["png", "Images", "One PNG a slide"]] : item.kind === "document" ? [["docx", "Word", "Text, tables and headings stay editable"], ["pdf", "PDF"]] : item.kind === "sheet" ? [["xlsx", "Excel", "Formulas and charts stay live"], ["pdf", "PDF"]] : item.kind === "poster" ? [["pdf", "PDF", "At its real size, for printing"], ["png", "Image, 150 dpi", "A PNG for screens and mail", 150], ["png", "Image, 300 dpi", "A large PNG", 300]] : item.kind === "figure" ? [["pdf", "PDF", "Text and lines stay sharp at any size"], ["png", "Image, 300 dpi", "PNG", 300], ["png", "Image, 600 dpi", "PNG, for line art in journals", 600]] : [["pdf", "PDF"], ["png", "Image", "The whole page as a PNG"]];
 		popover(
 			at,
 			() => [
 				formats.length ? h("div", { class: "ph" }, v.version ? "Export the newest version as" : "Export as") : null,
-				...formats.map(([to, name, sub]) => pi(name, () => run(cs, item.path, to, name), { icon: "download", sub })),
+				...formats.map(([to, name, sub, dpi]) => pi(name, () => run(cs, item.path, to, name, dpi), { icon: "download", sub })),
 				formats.length ? h("hr") : null,
 				pi(i.target.file ? "Show file in its folder" : "Show folder", () => act(cs, "reveal", i.target.file ? { path: i.target.file } : {}), { icon: "folder", sub: i.root }),
 			],
 			"right",
 		);
 	}
-	async function run(cs, path, to, name) {
+	// ---------- styles ----------
+	async function styleMenu(at, cs, v) {
+		const list = await savedStyles();
+		const file = v.info.target.file;
+		const can = !v.info.target.app && /\.(html?|sheet\.json)$/i.test(file || "");
+		popover(
+			at,
+			() => [
+				pi("Save this style…", () => nameStyle(cs, file), { icon: "plus", sub: can ? `The look of ${basename(file)}, for later projects` : "Open a page, slides or another design first", disabled: !can }),
+				list.length ? h("hr") : null,
+				list.length ? h("div", { class: "ph" }, "Use a saved style") : null,
+				...list.map((s) => pi(s.name, () => ask(cs, `Use my saved style “${s.name}” for ${file || "this"}.`), { sub: `From ${(KIND_NAMES[s.kind] || "page").toLowerCase()}` })),
+				list.length ? h("hr") : null,
+				list.length ? pi("Manage styles…", manageStyles, { icon: "gear" }) : null,
+			],
+			"right",
+		);
+	}
+	function nameStyle(cs, path) {
+		const input = h("input", { type: "text", maxlength: "60", placeholder: "Lab talks", "aria-label": "Name of the style" });
+		const save = async () => {
+			if (!input.value.trim()) return input.focus();
+			const list = await savedStyles();
+			const same = list.find((s) => s.name.toLowerCase() === input.value.trim().toLowerCase());
+			closeModal();
+			if (same && !(await confirmDialog("Replace this style?", `There is already a style called “${same.name}”.`, "Replace"))) return;
+			const r = await act(cs, "save-style", { path, name: input.value });
+			if (r) toast(`Style “${r.name}” saved`);
+		};
+		input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), save()));
+		openModal(h("h2", {}, "Save this style"), h("p", { class: "muted" }, "Keeps colours, fonts, spacing, layouts and the pictures used, so you can start the next project with them. Your text is kept only as an example for the agent."), h("div", { class: "row-f" }, input), h("div", { class: "modal-foot" }, h("button", { class: "btn", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Save")));
+		input.focus();
+	}
+	const savedStyles = () => api("GET", "/api/styles").then((r) => r.styles, () => []);
+	async function manageStyles(done) {
+		const list = await savedStyles();
+		openModal(
+			h("h2", {}, "Saved styles"),
+			list.length ? h("div", { class: "cv-styles" }, ...list.map((s) => h("div", { class: "cv-style" }, h("span", {}, h("b", {}, s.name), h("small", {}, `From ${(KIND_NAMES[s.kind] || "page").toLowerCase()} · ${ago(new Date(s.at).toISOString())}`)), h("button", { class: "btn", onclick: async () => (await confirmDialog("Delete this style?", `“${s.name}” is removed. What you made with it stays as it is.`, "Delete", true)) && (await api("DELETE", `/api/styles/${encodeURIComponent(s.id)}`).catch((e) => toast(e.message, "error")), manageStyles(done)) }, "Delete")))) : h("p", { class: "muted" }, "None yet. Save one in the canvas, under Styles."),
+			h("div", { class: "modal-foot" }, h("button", { class: "btn primary", onclick: () => (closeModal(), typeof done === "function" && done()) }, "Done")),
+		);
+	}
+	async function run(cs, path, to, name, dpi) {
 		toast(`Exporting to ${name}…`);
-		const r = await act(cs, "export", { path, to });
+		const r = await act(cs, "export", { path, to, dpi });
 		if (!r) return;
 		refresh(cs);
 		const t = h("div", { class: "toast info cv-toast" }, h("div", {}, h("b", {}, r.files.length > 1 ? `Saved ${r.files.length} files` : `Saved ${basename(r.files[0])}`), r.notes.length ? h("ul", {}, ...r.notes.slice(0, 5).map((n) => h("li", {}, n))) : null), h("button", { class: "btn", onclick: () => (act(cs, "reveal", { path: r.files[0] }), t.remove()) }, "Show"));
@@ -292,7 +338,7 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		pop?.remove();
 		pop = null;
 	}
-	const spot = (p) => [p.page && (p.of > 1 || !p.item) ? `${p.unit} ${p.page}` : "", p.area ? "marked area" : p.item?.text ? `“${p.item.text.slice(0, 40)}${p.item.text.length > 40 ? "…" : ""}”` : p.item?.chart ? "the chart" : p.item ? `<${p.item.tag}>` : ""].filter(Boolean).join(", ");
+	const spot = (p) => [p.page && (p.of > 1 || !p.item) ? `${p.unit} ${p.page}` : "", p.range ? `cells ${p.range}` : p.item?.cell ? (/^(row|column) /.test(p.item.name) ? p.item.name : `cell ${p.item.name}`) : p.area ? "marked area" : p.item?.text ? `“${p.item.text.slice(0, 40)}${p.item.text.length > 40 ? "…" : ""}”` : p.item?.chart ? "the chart" : p.item ? `<${p.item.tag}>` : ""].filter(Boolean).join(", ");
 	function comment(p) {
 		closeComment();
 		const { cs, v } = current();
@@ -311,7 +357,9 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 		const send = () => add() && (setPicking(false), sendPrompt());
 		// Plain text can be changed right here, without the agent.
 		const words = p.edit !== undefined && file && /\.(html?|md)$/i.test(file) ? p.edit.replace(/\s+/g, " ").trim() : "";
+		const cell = file && p.item?.cell && !/^(row|column) /.test(p.item.name) ? p.item : null;
 		const editText = () => {
+			if (cell) return editCell();
 			const field = h("textarea", { rows: String(Math.min(6, 1 + Math.floor(words.length / 38))), "aria-label": "Text" });
 			field.value = words;
 			const save = async () => {
@@ -339,11 +387,31 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 			field.focus();
 			field.select();
 		};
+		const editCell = () => {
+			const field = h("input", { type: "text", value: cell.raw, "aria-label": `Content of ${cell.name}`, spellcheck: "false" });
+			const save = async () => {
+				if (field.value === cell.raw) return closeComment(), post({ again: true });
+				try {
+					await call(cs, "cell", { path: file, sheet: cell.sheet, cell: cell.name, value: field.value });
+					closeComment();
+					if (v.info.app.status === "running") load(address(v), true);
+				} catch (e) {
+					toast(e.message, "error");
+				}
+			};
+			field.addEventListener("keydown", (e) => {
+				if (e.key === "Enter") e.preventDefault(), save();
+				if (e.key === "Escape") e.stopPropagation(), closeComment(), post({ again: true });
+			});
+			pop.replaceChildren(h("div", { class: "cv-where" }, `Cell ${cell.name}: a value, or a formula such as =SUM(B2:B5)`), field, h("div", { class: "cv-row" }, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => comment(p) }, "Back"), h("button", { class: "btn primary", onclick: save }, "Save")));
+			field.focus();
+			field.select();
+		};
 		box.addEventListener("keydown", (e) => {
 			if (e.key === "Enter" && !e.shiftKey) e.preventDefault(), send();
 			if (e.key === "Escape") e.stopPropagation(), closeComment(), post({ again: true });
 		});
-		pop = h("div", { class: "cv-pop", role: "dialog", "aria-label": "Comment" }, h("div", { class: "cv-where" }, spot(p) || "This place"), box, h("div", { class: "cv-row" }, words ? h("button", { class: "link", onclick: editText }, "Edit text") : null, h("span", { class: "spacer" }), h("button", { class: "btn", title: "Collect several comments and send them together", onclick: add }, "Add more"), h("button", { class: "btn primary", onclick: send }, "Send")));
+		pop = h("div", { class: "cv-pop", role: "dialog", "aria-label": "Comment" }, h("div", { class: "cv-where" }, spot(p) || "This place"), box, h("div", { class: "cv-row" }, words || cell ? h("button", { class: "link", onclick: editText }, cell ? "Edit cell" : "Edit text") : null, h("span", { class: "spacer" }), h("button", { class: "btn", title: "Collect several comments and send them together", onclick: add }, "Add more"), h("button", { class: "btn primary", onclick: send }, "Send")));
 		root.append(pop);
 		const f = frame.getBoundingClientRect();
 		const r = root.getBoundingClientRect();
@@ -543,5 +611,5 @@ export function setupCanvas({ $, h, icon, api, toast, popover, pi, closePopover,
 	const saved = localStorage.getItem("acp-canvas-chat");
 	if (/^\d+px$/.test(saved || "")) app.style.setProperty("--chat-w", saved);
 
-	return { render, open, close, onEvent, turnEnded, chips, takeComments, active: () => on, forget: (id) => views.delete(id), userUnfolded: () => (folded = false) };
+	return { render, open, close, onEvent, turnEnded, chips, takeComments, manageStyles, active: () => on, forget: (id) => views.delete(id), userUnfolded: () => (folded = false) };
 }

@@ -13,7 +13,19 @@
 		ready(() => {
 			const deck = slidesOf().length > 0;
 			const doc = !deck && document.body.classList.contains("document");
-			tell({ type: "page", kind: deck ? "slides" : doc ? "document" : "page", title: document.title, path: location.pathname + location.search + location.hash, count: slidesOf().length });
+			const paper = !deck && !doc && document.body.matches(".poster, .figure");
+			tell({ type: "page", kind: deck ? "slides" : doc ? "document" : paper ? "poster" : "page", title: document.title, path: location.pathname + location.search + location.hash, count: slidesOf().length });
+			if (paper) {
+				const st = document.createElement("style");
+				st.textContent = "html { background: #7c8a86 !important; } body.poster, body.figure { margin: 24px auto !important; box-shadow: 0 4px 22px rgba(0,0,0,.28); }";
+				document.head.append(st);
+				const fit = () => {
+					const wide = ((window.__givernyPaper?.()?.w || 210) / 25.4) * 96;
+					document.body.style.zoom = String(Math.min(2.5, Math.max(0.05, (document.documentElement.clientWidth - 48) / wide)));
+				};
+				fit();
+				addEventListener("resize", fit);
+			}
 			if (deck || doc) {
 				const st = document.createElement("style");
 				st.textContent = deck
@@ -77,7 +89,17 @@
 		if (el.classList.contains("chart")) c.querySelector("svg")?.remove();
 		return c.outerHTML.replace(/\s+/g, " ").slice(0, 700);
 	};
+	// Spreadsheets: cells by their name, row and column heads as whole rows and columns.
+	const sheetOf = (el) => el.closest(".ws")?.dataset.sheet;
+	const cellName = (el) => (/[!' ]/.test(sheetOf(el)) ? `'${sheetOf(el)}'` : sheetOf(el)) + "!";
+	const cell = (el) => {
+		if (!document.body.classList.contains("sheet") || !sheetOf(el)) return null;
+		if (el.dataset.cell) return { cell: cellName(el) + el.dataset.cell, name: el.dataset.cell, sheet: sheetOf(el), raw: el.dataset.raw || "" };
+		if (el.tagName === "TH" && el.textContent) return { cell: `${cellName(el)}${el.textContent}:${el.textContent}`, name: el.closest("thead") ? `column ${el.textContent}` : `row ${el.textContent}`, sheet: sheetOf(el), raw: "" };
+		return null;
+	};
 	const describe = (el) => {
+		if (cell(el)) return { ...cell(el), tag: "td", sel: "", text: clean(el.dataset.cell ? el.textContent : "") };
 		const st = getComputedStyle(el);
 		return { sel: css(el), tag: el.tagName.toLowerCase(), chart: el.classList.contains("chart"), text: clean(el.innerText || el.getAttribute("alt") || el.getAttribute("aria-label")), html: viewer ? "" : bare(el), size: `${el.offsetWidth || Math.round(el.getBoundingClientRect().width)}×${el.offsetHeight || Math.round(el.getBoundingClientRect().height)} px, ${st.fontSize}, ${st.color}` };
 	};
@@ -94,7 +116,7 @@
 	const under = (x, y) => {
 		let el = document.elementsFromPoint(x, y).find((e) => e !== shade && e !== mark && !shade?.contains(e));
 		// Whole pictures and charts, not the lines they are drawn with.
-		el = el?.closest(".chart") || el?.closest("svg") || el;
+		el = el?.closest(".chart") || el?.closest("td[data-cell]") || el?.closest("svg") || el;
 		return !el || el === document.documentElement ? document.body : el;
 	};
 	// Pages of a PDF are pictures without parts: there the spot around the pointer counts.
@@ -160,6 +182,18 @@
 			}
 			const tops = inside.filter((x) => !inside.some((y) => y !== x && y.contains(x))).slice(0, 12);
 			const p = place(b.left + b.width / 2, b.top + b.height / 2);
+			if (document.body.classList.contains("sheet")) {
+				// Every cell the box touches in its middle, as one range.
+				const tds = [...document.querySelectorAll(".ws:not([hidden]) td[data-cell]")].filter((d) => {
+					const r = d.getBoundingClientRect();
+					return r.left + r.width / 2 > b.left && r.left + r.width / 2 < b.left + b.width && r.top + r.height / 2 > b.top && r.top + r.height / 2 < b.top + b.height;
+				});
+				const charts = tops.filter((x) => x.classList.contains("chart")).map(describe);
+				if (tds.length) {
+					const name = tds.length > 1 ? `${tds[0].dataset.cell}:${tds.at(-1).dataset.cell}` : tds[0].dataset.cell;
+					return tell({ type: "picked", rect: rectOf(b), path: "", area: true, range: name, items: [...charts, { cell: cellName(tds[0]) + name, name, sheet: sheetOf(tds[0]), raw: "", tag: "td", text: "" }] });
+				}
+			}
 			tell({ type: "picked", rect: rectOf(b), path: location.pathname + location.search, ...p, area: true, items: tops.map(describe) });
 		});
 		shade.addEventListener("pointerleave", () => !from && !held && (mark.style.display = "none"));

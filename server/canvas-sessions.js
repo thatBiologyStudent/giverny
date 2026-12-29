@@ -3,9 +3,10 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { htmlKind, insideOf, startCommand, viewables } from "./canvas.js";
-import { capturePage, createDocument, createSlides } from "./office.js";
+import { htmlKind, insideOf, isSheet, startCommand, viewables } from "./canvas.js";
+import { capturePage, createDocument, createImage, createSheet, createSlides } from "./office.js";
 import { createPdf } from "./pdf.js";
+import { SHEET_HOWTO, readSheets, setCell, sheetPage } from "./sheets.js";
 
 const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const isHtml = (rel) => /\.html?$/i.test(rel);
@@ -20,13 +21,21 @@ export const SLIDES_HOWTO = `Slides are one HTML file: a <section class="slide">
 export const DOCUMENT_HOWTO = `Documents are one HTML file with <body class="document">, styled in one <style> in the head. Set body width, margins and background to nothing: the page adds them.
 - h1 to h3 become Word headings, <figure> with <figcaption> a figure with its caption, <span class="footnote">text</span> a footnote, <div class="page-break"></div> a new page, <nav class="toc"></nav> a table of contents.
 - Charts: <div class="chart" style="height:280px" data-chart='{"type":"line","labels":["a","b"],"series":[{"name":"x","values":[1,2]}]}'></div>, types column, bar, line, area, pie, doughnut, scatter.`;
+export const PAPER_HOWTO = `Posters and figures are one HTML file at their real size on paper, styled in one <style> in the head. Use mm for lengths and pt for text.
+- Poster: <body class="poster" data-size="a0 portrait"> (a0 to a4, portrait or landscape, or "36x48 in"). The page has exactly that size and what runs over is cut off, so lay it out with a grid that fills it. On A0: title 85 pt or more, headings 44 to 54, text 28 to 36, captions 22. Few words, large figures, one clear message.
+- Figure: <body class="figure" data-width="180"> (mm; journals often want 85 to 90 for one column, 170 to 180 for two), as tall as its content. Text 6 to 8 pt in a sans-serif font, panel letters a, b, c in 9 pt bold, lines 0.5 to 1 pt, no title inside.
+- Charts: <div class="chart" style="height:60mm" data-chart='{"type":"column","labels":["WT","KO"],"series":[{"name":"Growth","values":[4,1.5],"errors":[0.5,0.3]}],"yTitle":"OD600"}'></div>, types column, bar, line, area, pie, doughnut, scatter; errors draws error bars, one number or [below, above] a value; more keys: xTitle, stacked, showValues, legend, colors. For other plots (box plots, heat maps, volcano plots, diagrams) write inline SVG, or a script that draws SVG from the data. Say in the caption or to the user what error bars show, and never invent data.`;
 const HOW = {
+	sheet: `Build a spreadsheet in table.sheet.json.\n${SHEET_HOWTO}\nThe user exports it to Excel or PDF with a button and can change cells in the preview; read the file again before you edit it. Call make_sheet only when they ask for the file.`,
+	poster: `Design a poster in poster.html.\n${PAPER_HOWTO}\nThe user exports it to PDF or as a picture with a button.`,
+	figure: `Make a figure for a paper in figure.html.\n${PAPER_HOWTO}\nThe user exports it to PDF or as a picture (300 or 600 dpi) with a button; call make_image only when they ask for the file.`,
 	web: `Build a web app or page. For one screen or a small tool: plain HTML, CSS and JavaScript with index.html at the top of the folder, no build step and no packages. Only when it truly needs more, a package.json with a "dev" script that listens on the PORT environment variable; start it with start_app. Another way to start it goes into canvas.json: {"command": "python3 -m flask run --port $PORT"}.`,
 	slides: `Build a slide deck in slides.html.\n${SLIDES_HOWTO}\nThe user exports it to PowerPoint or PDF with a button; call make_slides only when they ask for the file.`,
 	document: `Write a document in document.html.\n${DOCUMENT_HOWTO}\nThe user exports it to Word or PDF with a button; call make_document only when they ask for the file.`,
 };
+export const CANVAS_KINDS = Object.keys(HOW);
 /** Goes along with the first message of a canvas project, unseen. */
-export const canvasGuidance = (kind) => `[Session guidance from Giverny] This chat is a Canvas project. The user sees a live preview of this folder next to the chat; it reloads by itself when you write files.
+export const canvasGuidance = (kind, style = "") => `[Session guidance from Giverny] This chat is a Canvas project. The user sees a live preview of this folder next to the chat; it reloads by itself when you write files.
 ${HOW[kind] || HOW.web}
 
 How to work here:
@@ -35,12 +44,12 @@ How to work here:
 - Look at it with show_page before you say it is done, and fix what is cut off, crowded or wrong.
 - The user can point at something in the preview and comment on it. Change exactly that and leave the rest alone.
 - Every round is kept as a version, so there is no need for copies like index-old.html.
-- Keep your messages short: say what you made or changed in a sentence or two. Do not paste the code.`;
+- Keep your messages short: say what you made or changed in a sentence or two. Do not paste the code.${style ? `\n\n${style}` : ""}`;
 
 const clip = (t, n) => String(t || "").replace(/\s+/g, " ").trim().slice(0, n);
 /** Comments the user made on the preview, as the agent reads them. */
 export function commentsText(comments, file) {
-	const thing = (i) => `${i.chart ? "chart" : `<${clip(i.tag, 20)}>`} at ${clip(i.sel, 300)}${i.text ? `, text “${clip(i.text, 160)}”` : ""}${i.size ? ` (${clip(i.size, 80)})` : ""}${i.html ? `\n     ${clip(i.html, 700)}` : ""}`;
+	const thing = (i) => i.cell ? `cell${/:/.test(i.cell) ? "s" : ""} ${clip(i.cell, 80)}${i.raw ? `, now ${clip(i.raw, 200)}` : ""}${i.text && i.text !== i.raw ? `, shown as “${clip(i.text, 80)}”` : ""}` : `${i.chart ? "chart" : `<${clip(i.tag, 20)}>`} at ${clip(i.sel, 300)}${i.text ? `, text “${clip(i.text, 160)}”` : ""}${i.size ? ` (${clip(i.size, 80)})` : ""}${i.html ? `\n     ${clip(i.html, 700)}` : ""}`;
 	const list = comments.slice(0, 30).map((c, n) => {
 		const spot = [c.file || file || "the app", c.path && !c.file ? `page ${clip(c.path, 200)}` : "", c.page ? `${c.unit === "page" ? "page" : "slide"} ${c.page} of ${c.of}` : "", c.at ? `${c.at.x}% from the left, ${c.at.y}% from the top` : ""].filter(Boolean).join(", ");
 		const about = c.area ? `the marked area${c.items?.length ? `, which holds:\n   ${c.items.map((i) => `- ${thing(i)}`).join("\n   ")}` : ""}` : c.item ? thing(c.item) : "this place";
@@ -50,8 +59,8 @@ export function commentsText(comments, file) {
 }
 
 export class CanvasSessions {
-	constructor({ canvas, dir, workDir, state, saveState, browser, broadcast, port }) {
-		Object.assign(this, { canvas, dir, workDir, state, saveState, browser, broadcast, port });
+	constructor({ canvas, dir, workDir, state, saveState, browser, broadcast, port, styles }) {
+		Object.assign(this, { canvas, dir, workDir, state, saveState, browser, broadcast, port, styles });
 		state.canvas ||= {};
 		canvas.on("app", (p) => broadcast({ kind: "canvas", what: "app", root: p.root, app: { ...p.app, log: undefined } }));
 		canvas.on("files", (p) => broadcast({ kind: "canvas", what: "files", root: p.root }));
@@ -100,7 +109,7 @@ export class CanvasSessions {
 			const full = path.resolve(s.cwd, v);
 			const rel = path.relative(s.cwd, full).split(path.sep).join("/");
 			if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !insideOf(s.cwd, rel)) return;
-			for (const f of [rel, rel.replace(/\.pptx$/i, ".slides.html"), rel.replace(/\.docx$/i, ".document.html"), rel.replace(/\.docx$/i, ".document.md")]) {
+			for (const f of [rel, rel.replace(/\.pptx$/i, ".slides.html"), rel.replace(/\.docx$/i, ".document.html"), rel.replace(/\.docx$/i, ".document.md"), rel.replace(/\.xlsx$/i, ".sheet.json")]) {
 				try {
 					if (fs.statSync(path.join(s.cwd, f)).isFile()) out.add(f);
 				} catch {}
@@ -111,7 +120,7 @@ export class CanvasSessions {
 			if (u?.sessionUpdate !== "tool_call" && u?.sessionUpdate !== "tool_call_update") continue;
 			for (const c of u.content || []) {
 				add(c?.path);
-				add(/^(?:Made|Wrote) (.+?\.(?:pptx|docx|pdf))\b/.exec(c?.content?.text || "")?.[1]);
+				add(/^(?:Made|Wrote) (.+?\.(?:pptx|docx|xlsx|pdf|png|jpe?g))\b/.exec(c?.content?.text || "")?.[1]);
 			}
 			for (const l of u.locations || []) add(l?.path);
 			const raw = u.rawInput && typeof u.rawInput === "object" ? u.rawInput : {};
@@ -191,7 +200,7 @@ export class CanvasSessions {
 				let file = b.path ? path.relative(root, path.resolve(root, String(b.path))).split(path.sep).join("/") : undefined;
 				if (file !== undefined) fileOf(file);
 				// A made file opens as the design it came from: that is what can be changed.
-				for (const [from, to] of [[/\.pptx$/i, ".slides.html"], [/\.docx$/i, ".document.html"], [/\.docx$/i, ".document.md"], [/\.(pptx|docx|pdf)$/i, ".html"], [/\.(docx|pdf)$/i, ".md"]]) {
+				for (const [from, to] of [[/\.pptx$/i, ".slides.html"], [/\.docx$/i, ".document.html"], [/\.docx$/i, ".document.md"], [/\.xlsx$/i, ".sheet.json"], [/\.(pptx|docx|pdf|png|jpe?g)$/i, ".html"], [/\.(docx|pdf)$/i, ".md"]]) {
 					if (!file || !b.source || !from.test(file)) continue;
 					const src = file.replace(from, to);
 					if (!fs.existsSync(path.join(root, src))) continue;
@@ -234,6 +243,18 @@ export class CanvasSessions {
 				if (!s.busy) this.#save(s, `Text: ${clip(b.to, 60)}`);
 				return { ok: true };
 			}
+			case "cell": {
+				const full = fileOf(b.path);
+				const now = fs.readFileSync(full, "utf8");
+				const next = setCell(now, String(b.sheet || ""), String(b.cell || ""), b.value ?? "");
+				if (next === null) throw fail("This cell comes from a CSV file. Change it there.", 409);
+				readSheets(next, path.dirname(full)); // nothing is written that could not be shown again
+				fs.writeFileSync(full, next);
+				if (!s.busy) this.#save(s, `${clip(b.sheet, 30)}!${clip(b.cell, 12)}: ${clip(b.value, 40) || "emptied"}`);
+				return { ok: true };
+			}
+			case "save-style":
+				return this.styles.save(b.name, root, String(b.path || ""));
 			case "file": {
 				const full = fileOf(b.path);
 				const st = fs.statSync(full);
@@ -243,7 +264,7 @@ export class CanvasSessions {
 				return { path: b.path, content: data.toString("utf8"), mtime: st.mtimeMs };
 			}
 			case "export":
-				return this.#export(s, fileOf(b.path), b.to);
+				return this.#export(s, fileOf(b.path), b.to, b.dpi);
 			case "reveal": {
 				const at = b.path ? fileOf(b.path) : root;
 				const cmd = process.platform === "win32" ? ["explorer.exe", [b.path ? `/select,${at}` : at]] : process.platform === "darwin" ? ["open", b.path ? ["-R", at] : [at]] : ["xdg-open", [b.path ? path.dirname(at) : at]];
@@ -255,16 +276,26 @@ export class CanvasSessions {
 		}
 		return this.info(s);
 	}
-	async #export(s, full, to) {
+	async #export(s, full, to, dpi) {
 		const root = path.resolve(s.cwd);
 		const rel = path.relative(root, full);
-		if (!isHtml(full) && !isMd(full)) throw fail("Only pages, slides and documents can be exported.");
-		const kind = isMd(full) ? "document" : htmlKind(fs.readFileSync(full, "utf8"));
-		const base = full.replace(/\.[^.]+$/, "").replace(/\.(slides|document)$/, "");
+		if (!isHtml(full) && !isMd(full) && !isSheet(full)) throw fail("Only what is made here can be exported.");
+		const kind = isSheet(full) ? "sheet" : isMd(full) ? "document" : htmlKind(fs.readFileSync(full, "utf8"));
+		const base = full.replace(/\.[^.]+$/, "").replace(/\.(slides|document|sheet)$/, "");
 		const a = { source: full };
 		let files;
 		let notes = [];
-		if (to === "pptx") ({ file: files, notes } = await createSlides(this.browser, { ...a, output: `${base}.pptx` }, root));
+		if (kind === "sheet") {
+			if (to === "xlsx") ({ file: files, notes } = await createSheet(null, { ...a, output: `${base}.xlsx` }, root));
+			else if (to === "pdf") {
+				const book = readSheets(fs.readFileSync(full, "utf8"), path.dirname(full));
+				({ file: files, notes } = await createPdf(this.browser, { content: sheetPage(book, { print: true }), format: "html", output: `${base}.pdf`, landscape: book.sheets.some((x) => x.landscape), margin_mm: 12 }, root));
+			} else throw fail("Unknown format.");
+		} else if (to === "png" && (kind === "poster" || kind === "figure")) {
+			const r = await createImage(this.browser, { ...a, output: `${base}.png`, dpi: Number(dpi) || 300 }, root);
+			files = r.files;
+			notes = [`${r.width} x ${r.height} pixels, ${r.dpi} dpi.`, ...r.notes];
+		} else if (to === "pptx") ({ file: files, notes } = await createSlides(this.browser, { ...a, output: `${base}.pptx` }, root));
 		else if (to === "docx") ({ file: files, notes } = await createDocument(this.browser, { ...a, output: `${base}.docx` }, root));
 		else if (to === "pdf") ({ file: files, notes } = await createPdf(this.browser, { ...a, output: `${base}.pdf`, ...(kind === "slides" ? { page_size: "slides" } : { page_numbers: kind === "document" }) }, root));
 		else if (to === "png") {
@@ -293,7 +324,7 @@ export class CanvasSessions {
 		let rel = String(a.path || "").replace(/^https?:\/\/[^/]+\/?/, "");
 		const running = p.app.status === "running";
 		const how = startCommand(root);
-		const asFile = rel && /\.(html?|md|svg|png|jpe?g|gif|webp)$/i.test(rel);
+		const asFile = rel && /\.(html?|md|svg|png|jpe?g|gif|webp|sheet\.json)$/i.test(rel);
 		if (asFile) {
 			rel = path.relative(root, path.resolve(root, rel)).split(path.sep).join("/");
 			const full = insideOf(root, rel);
@@ -307,9 +338,10 @@ export class CanvasSessions {
 		const app = running && !asFile;
 		for (const id of this.#sessionsIn(root)) this.set(id, app ? { app: true, file: "" } : { file: rel, app: false });
 		this.broadcast({ kind: "canvas", what: "show", root });
-		const url = app ? p.url(rel) : `${p.url(rel)}?__giverny_file`;
+		const sheet = !app && isSheet(rel);
+		const url = app ? p.url(rel) : `${p.url(rel)}?__giverny_file${sheet ? "&__giverny_print" : ""}`; // all sheets under each other
 		const r = await capturePage(this.browser, url, { width: Math.min(1920, Math.max(320, Number(a.width) || 1280)), height: Number(a.width) && Number(a.width) < 600 ? 844 : 800, from: Math.max(1, Number(a.slide) || 1) });
-		return { ...r, name: app ? `the app at /${rel}` : rel, url: app ? p.url(rel) : p.url(rel) };
+		return { ...r, notes: sheet ? readSheets(fs.readFileSync(insideOf(root, rel), "utf8"), path.dirname(insideOf(root, rel))).notes : [], name: app ? `the app at /${rel}` : rel, url: app ? p.url(rel) : p.url(rel) };
 	}
 	/** Stops a running app and waits until it is gone. */
 	async stopped(p) {

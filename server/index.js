@@ -12,7 +12,8 @@ import { Browser } from "./browser.js";
 import { listDirs, listTree, readProjectFile, searchFiles } from "./files.js";
 import { chatFromLog, searchChats } from "./chats.js";
 import { Canvas } from "./canvas.js";
-import { CanvasSessions, canvasGuidance, commentsText } from "./canvas-sessions.js";
+import { CANVAS_KINDS, CanvasSessions, canvasGuidance, commentsText } from "./canvas-sessions.js";
+import { Styles } from "./styles.js";
 import { Memory } from "./memory.js";
 import { MCP_TOKEN, handleMcp, setDocViewListener } from "./mcp.js";
 import * as docs from "./docs.js";
@@ -182,6 +183,7 @@ const browser = new Browser({ path: config.browserPath, profile: argv.includes("
 browser.on("state", (info) => broadcast({ kind: "browser", data: info }));
 // The Canvas: live previews of what a chat makes, each project on a port of its own.
 state.canvasPorts ||= {};
+const styles = new Styles(path.join(settingsLib.APP_DIR, "styles"));
 const canvas = new CanvasSessions({
 	canvas: new Canvas({ versionsDir: path.join(settingsLib.APP_DIR, "canvas-versions"), ports: state.canvasPorts, savePorts: () => saveState(), secrets: () => ["GIVERNY_KEY_STDIN", ...Object.keys(settings().providerKeys || {})] }),
 	dir: canvasDir,
@@ -191,6 +193,7 @@ const canvas = new CanvasSessions({
 	browser,
 	broadcast: (m) => broadcast(m),
 	port: PORT,
+	styles,
 });
 canvas.find = (id) => findSessionOrNull(id)?.s;
 // When the agent looks at a document, the app opens it in the side panel too.
@@ -223,10 +226,15 @@ async function chatsFor(cwd, everywhere) {
 	const sessions = new Map(list.filter((x) => everywhere || samePath(x.cwd, cwd)).map((x) => [x.sessionId, { title: state.titles?.[x.sessionId] || x.title || "", cwd: x.cwd }]));
 	return { vibeHome: settingsLib.VIBE_HOME(), open: openChats(), sessions };
 }
+// The saved style a canvas project starts with, in words for the agent.
+function styleFor(s) {
+	const style = styles.find(canvas.entry(s.sessionId)?.style || "?");
+	return style ? styles.describe(style, s.cwd) : "";
+}
 // Plan mode refuses anything that changes files or runs commands, whatever the rules say.
 const PLAN_BLOCKED = new Set(["edit", "delete", "move", "execute"]);
 AgentHost.autoPermission = (s, params) => {
-	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures|make_(slides|document)|start_app)/i.test(params.toolCall?.title || ""))) return "plan";
+	if (state.planModes?.[s.sessionId] && (PLAN_BLOCKED.has(params.toolCall?.kind) || /^(edit|write|delete|remove|run|bash|shell)\b|((create|edit)_pdf|crop_figures|make_(slides|document|sheet|image)|saved_style|start_app)/i.test(params.toolCall?.title || ""))) return "plan";
 	return settingsLib.matchRules(settings().permissionRules, params.toolCall);
 };
 // Autocompact: Vibe compacts by itself at each model's threshold, which the setting writes into Vibe's config
@@ -706,7 +714,7 @@ const server = http.createServer(async (req, res) => {
 			if (req.method !== "POST") return send(res, 405, "method not allowed", { Allow: "POST" });
 			const body = await readBody(req);
 			const msgs = Array.isArray(body) ? body : [body];
-			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, recall ? { memory, cwd: url.searchParams.get("cwd") || "", chats: (everywhere) => chatsFor(url.searchParams.get("cwd") || "", everywhere) } : docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT, canvas, noApps: isWork(url.searchParams.get("cwd") || "") } : computer ? { computer: desktop } : {})))).filter(Boolean);
+			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, recall ? { memory, cwd: url.searchParams.get("cwd") || "", chats: (everywhere) => chatsFor(url.searchParams.get("cwd") || "", everywhere) } : docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT, canvas, styles, noApps: isWork(url.searchParams.get("cwd") || "") } : computer ? { computer: desktop } : {})))).filter(Boolean);
 			if (!out.length) {
 				res.writeHead(202);
 				return res.end();
@@ -966,6 +974,11 @@ const server = http.createServer(async (req, res) => {
 			if (b.append) return send(res, 200, settingsLib.rememberLine(scope, cwd, b.append));
 			return send(res, 200, settingsLib.writeInstructions(scope, cwd, b.text));
 		}
+		if (p === "/api/styles" && req.method === "GET") return send(res, 200, { styles: styles.list() });
+		if (p.startsWith("/api/styles/") && req.method === "DELETE") {
+			styles.remove(decodeURIComponent(p.slice(12)));
+			return send(res, 200, { styles: styles.list() });
+		}
 		if (p === "/api/skills") {
 			if (req.method === "GET") return send(res, 200, { skills: settingsLib.listSkills(url.searchParams.get("cwd")) });
 			const b = await readBody(req);
@@ -1118,7 +1131,7 @@ const server = http.createServer(async (req, res) => {
 				const has = (opt?.options || []).some((o) => o.value === WORK_AGENT || o.options?.some((x) => x.value === WORK_AGENT));
 				if (has) await h.setConfig(s.sessionId, "agent", WORK_AGENT).catch((e) => console.warn(`Work profile: ${e.message}`));
 			}
-			if (making) canvas.set(s.sessionId, { open: true, kind: ["web", "slides", "document"].includes(b.kind) ? b.kind : "web", at: Date.now() });
+			if (making) canvas.set(s.sessionId, { open: true, kind: CANVAS_KINDS.includes(b.kind) ? b.kind : "web", ...(b.style ? { style: String(b.style) } : {}), at: Date.now() });
 			if (!b.sessionId) {
 				freshSessions.add(s.sessionId);
 				// Defaults from Settings for new sessions: model, thinking level, permission mode.
@@ -1207,7 +1220,7 @@ const server = http.createServer(async (req, res) => {
 					const hidden = (name, note) => (h.init?.agentCapabilities?.promptCapabilities?.embeddedContext ? { type: "resource", resource: { uri: `giverny://guidance/${name}`, mimeType: "text/markdown", text: note } } : { type: "text", text: note });
 					// Comments made on the canvas: what you pointed at, in words the agent can find in the source.
 					if (Array.isArray(blocks) && Array.isArray(b.comments) && b.comments.length) blocks = [...blocks, hidden("canvas-comments", commentsText(b.comments, canvas.entry(sessionId)?.file))];
-					if (fresh && Array.isArray(blocks) && canvas.is(s.cwd)) blocks = [...blocks, hidden("canvas", canvasGuidance(canvas.entry(sessionId)?.kind))];
+					if (fresh && Array.isArray(blocks) && canvas.is(s.cwd)) blocks = [...blocks, hidden("canvas", canvasGuidance(canvas.entry(sessionId)?.kind, styleFor(s)))];
 					if (fresh && settings().memory !== false && Array.isArray(blocks)) {
 						const embedded = h.init?.agentCapabilities?.promptCapabilities?.embeddedContext;
 						const note = memory.guidance(s.cwd, settingsLib.ASK_GUIDANCE_PREFIX);
