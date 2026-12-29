@@ -31,6 +31,9 @@ The agent has these tools without any setup. No Python, no PDF libraries.
 | `create_pdf` | Makes a PDF from Markdown, HTML or LaTeX and shows the agent its pages |
 | `edit_pdf` | Reorders, merges and turns pages; adds text, images and page numbers; highlights; fills in forms |
 | `pdf_info` | Page count and sizes, title, form fields |
+| `search_pubmed` | Searches PubMed by plain words or PubMed syntax |
+| `read_pubmed` | Abstracts, ready BibTeX entries, and the full text of open-access papers |
+| `check_references` | Looks up every entry of a `.bib` file or reference list and reports the ones that don't exist, differ from the record or were retracted |
 
 You see the same document in the side panel, and it is redrawn when the file changes. See [Documents](#documents).
 
@@ -108,6 +111,8 @@ Giverny looks for a new version on GitHub at every start and installs it when yo
 
 - Giverny has no server and collects nothing. Your messages, and the files the agent reads, go from Vibe to Mistral
   or to the provider you set up.
+- When the agent searches PubMed or checks references, the search words, titles, authors and DOIs go to PubMed, Crossref
+  and DataCite. Your documents do not.
 - It connects to GitHub and PyPI to look for updates of itself and Vibe, to the MCP Registry when you open the
   catalog, and to your Nextcloud when you set up sync.
 - API keys, the sync password and MCP server settings are stored encrypted. The key is held by the Keychain on macOS
@@ -150,7 +155,7 @@ mode and starts the work; **Keep planning** lets you ask for changes first.
 
 | Area | What you get |
 |---|---|
-| Sessions | Several at once, grouped by project (Code) or recents (Work). Search with `Ctrl+K`, reopen with full replay, rename, export as Markdown, close and delete |
+| Sessions | Several at once, grouped by project (Code) or recents (Work). Search titles and messages of all chats with `Ctrl+K` and jump to the message, or find words in the open chat with `Ctrl+F`. Reopen with full replay, rename, export as Markdown, close and delete |
 | Chat | Streaming markdown, collapsible thinking, code blocks with copy, copy-response button |
 | Tools | Compact rows for each tool call with status, live shell output, line diffs with +/− counts |
 | Subagents | Each one shows its task, its model and its steps while it runs |
@@ -170,7 +175,8 @@ mode and starts the work; **Keep planning** lets you ask for changes first.
 | Browser | A headless Edge (or Chrome, Brave or Vivaldi) streamed live into the panel. You can type a URL, click, scroll and type in it. Code sessions also get it as tools (`browser_navigate`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_read`, `browser_console`, …), so the agent can open your dev server and check its own work. The panel opens by itself when the agent uses it, and screenshots show in the chat. It uses its own profile in `~/.giverny/browser-profile`, not signed in to anything |
 | Allowance | Plan and monthly Vibe allowance (% used, reset date) in the sidebar footer and the account menu, from Vibe's `account/read`. Refreshed after every turn. Hitting the limit shows the reset date |
 | Settings | `Ctrl+,`, the sidebar or `/settings`. See the next section |
-| Memory | Start a message with `# ` to add that line to your user or project `AGENTS.md` |
+| Memory | The agent keeps short notes across chats: how you like to work, and decisions about a project, which stay in that project. It can also search your earlier chats in the same project. See, edit, delete or switch it off in Settings › Memory (`/memory`). The notes are files in `~/.giverny/memory` |
+| Instructions | Start a message with `# ` to add that line to your user or project `AGENTS.md` |
 | Shell | Start a message with `!` (Code) to run a command in the project folder. The output shows in the chat and goes with your next message |
 | Terminal | A Terminal tab in the side panel (`` Ctrl+` ``): runs commands in the project folder (PowerShell on Windows), keeps `cd`, history with ↑/↓, `Ctrl+C` stops |
 | Rewind | Hover a message of yours and click the rewind arrow to go back to before it: the conversation only, or the conversation and the files. Its text goes back into the composer (Vibe's rewind) |
@@ -188,6 +194,9 @@ The document tools are on by default (Settings → Browser → Document tools).
 - **Making PDFs.** HTML and Markdown are printed by the background browser. LaTeX is compiled with your TeX
   (`latexmk`, with BibTeX/Biber; shell escape and `latexmkrc` files are off). To change such a PDF, the agent edits
   the source and makes it again.
+- **References.** `check_references` compares title, authors and year with Crossref, DataCite (arXiv) and PubMed in plain
+  code, so the model that wrote a reference does not judge it. Books, theses and old papers are often in none of them:
+  "not found" means look it up, not that it is made up. It cannot tell whether a paper says what it is cited for.
 - **Editing PDFs.** `edit_pdf` writes `name-edited.pdf` unless told otherwise. A deleted page's contents really leave
   the file, but covered or replaced words are only hidden: it is **not a redaction tool**. Password-protected PDFs
   are refused, and form fields take Western European characters only.
@@ -307,6 +316,10 @@ server/pdf-edit.js  edit_pdf and pdf_info, with pdf-lib (server/vendor, MIT)
 server/figures.js   find_figures and crop_figures; the page work is in public/figures.js
 server/pdf.js       create_pdf: HTML/Markdown printed by the browser, LaTeX compiled with the installed TeX
 server/mcp-registry.js  the official MCP Registry: search, ranking, entry → server settings
+server/references.js  check_references: BibTeX reader, registry lookups, comparison
+server/pubmed.js    search_pubmed and read_pubmed
+server/chats.js     search inside saved chats (reads Vibe's files, never writes them)
+server/memory.js    notes across chats and their tools
 server/secrets.js   encryption of API keys in settings.json
 server/legacy.js    data written by other builds of the app
 server/update.js    app updates from the GitHub releases

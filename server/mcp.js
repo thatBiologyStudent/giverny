@@ -8,6 +8,9 @@ import { cropFigures, figuresText, findFigures } from "./figures.js";
 import { findAttachment } from "./legacy.js";
 import { PDF_SIZES, createPdf } from "./pdf.js";
 import { ANCHORS, EDIT_OPS, editPdf, pdfInfo } from "./pdf-edit.js";
+import { PUBMED_TOOLS, readPubmed, searchPubmed } from "./pubmed.js";
+import { checkReferences } from "./references.js";
+import { MEMORY_INSTRUCTIONS, MEMORY_TOOLS, runMemoryTool } from "./memory.js";
 import { COMPUTER_INSTRUCTIONS, COMPUTER_TOOLS } from "./desktop.js";
 
 export const MCP_TOKEN = crypto.randomBytes(18).toString("hex");
@@ -266,6 +269,22 @@ const DOC_TOOLS = [
 		},
 		annotations: { readOnlyHint: false, destructiveHint: true },
 	},
+	{
+		name: "check_references",
+		description:
+			"Check that references really exist. Looks each one up in Crossref, DataCite (arXiv) and PubMed, and compares title, authors and year; also reports wrong DOIs and retracted papers. Use it on every reference list you wrote or changed, before you call it done. Tell the user about each reference that was not found or differs; never replace one with a similar work without saying so. Long lists: it says where to go on.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				path: { type: "string", description: "A .bib file, or a document (Markdown, LaTeX, text, PDF, Word) with a References section" },
+				document: { type: "string", description: "With a .bib file: the .tex or .md file that cites it, to find citations without an entry" },
+				references: { type: "array", items: { type: "string" }, description: "Instead of path: the references, each copied as one text" },
+				from: { type: "number", description: "Go on with this reference, from 1" },
+			},
+		},
+		annotations: { readOnlyHint: true, openWorldHint: true },
+	},
+	...PUBMED_TOOLS,
 ];
 const MAX_VIEW = 8; // pages a call: Vibe passes on about 8 pictures a message
 const DOC_EXT = new Set(["pdf", "docx", "doc", "docm", "odt", "rtf", "xlsx", "xls", "xlsm", "ods", "csv", "pptx", "ppt", "pptm", "odp", "png", "jpg", "jpeg", "gif", "webp", "svg"]);
@@ -274,6 +293,10 @@ export const setDocViewListener = (fn) => (onView = fn);
 
 async function callDocTool(browser, name, a, ctx) {
 	if (!DOC_TOOLS.some((t) => t.name === name)) throw Object.assign(new Error(`Unknown tool ${name}`), { rpc: -32602 });
+	const readPages = (file) => documentText(browser, `http://127.0.0.1:${ctx.port}/viewer.html?file=${encodeURIComponent(file)}&text=1`);
+	if (name === "check_references") return text(await checkReferences(a, { cwd: ctx.cwd, readText: async (file) => (await readPages(file)).pages.join("\n") }));
+	if (name === "search_pubmed") return text(await searchPubmed(a));
+	if (name === "read_pubmed") return text(await readPubmed(a));
 	if (!browser.exe) throw new Error("No Edge, Chrome or Brave found to render documents.");
 	if (name === "create_pdf") {
 		const made = await createPdf(browser, a, ctx.cwd);
@@ -284,7 +307,7 @@ async function callDocTool(browser, name, a, ctx) {
 	if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`No file at ${file}`);
 	if (!DOC_EXT.has(extOf(file))) throw new Error("Not a document this viewer shows. Read text files directly instead.");
 	if (name === "read_document") {
-		const { pages, unit } = await documentText(browser, `http://127.0.0.1:${ctx.port}/viewer.html?file=${encodeURIComponent(file)}&text=1`);
+		const { pages, unit } = await readPages(file);
 		return text(pagesText(path.basename(file), pages, unit, a));
 	}
 	if (name === "find_figures") return text(figuresText(path.basename(file), await findFigures(browser, file, a, ctx.port)));
@@ -519,16 +542,17 @@ export async function handleMcp(browser, msg, ctx = {}) {
 		switch (method) {
 			case "initialize":
 				if (ctx.computer) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-computer", version: "0.6.0" }, instructions: COMPUTER_INSTRUCTIONS });
-				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
+				if (ctx.memory) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-recall", version: "0.1.0" }, instructions: MEMORY_INSTRUCTIONS });
+				if (ctx.docs) return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-documents", version: "0.6.0" }, instructions: "Read, look at and make documents. read_document gives the text of many pages; view_document shows one page as the user sees it. To make a PDF, use create_pdf (from HTML, Markdown or LaTeX) instead of installing libraries or writing a script, and keep the source file so it can be changed later. To change a PDF from elsewhere (pages, forms, highlights, stamps, short text fixes), use edit_pdf. To get figures out of papers or slides as image files, use find_figures and crop_figures. For biomedical literature use search_pubmed and read_pubmed; read the abstract before you cite a paper. When you wrote or changed a reference list, run check_references on it. After creating or changing a PDF, Word, Excel or PowerPoint file, check every page that matters with view_document and fix what looks wrong." });
 				return ok({ protocolVersion: params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "giverny-browser", version: "0.3.0" }, instructions: "A real browser the user can watch in their side panel. Use it to open and check web pages and local dev servers. Work from browser_snapshot: it lists the page text and every control with an id like [e12]; click and type by id, and read what changed in the reply. Take screenshots only to check how something looks. To check mobile or responsive layouts, switch it to a phone or tablet with browser_resize, take a screenshot, and switch back to desktop when done." });
 			case "ping":
 				return ok({});
 			case "tools/list":
-				return ok({ tools: ctx.computer ? COMPUTER_TOOLS : ctx.docs ? DOC_TOOLS : TOOLS });
+				return ok({ tools: ctx.computer ? COMPUTER_TOOLS : ctx.memory ? MEMORY_TOOLS : ctx.docs ? DOC_TOOLS : TOOLS });
 			case "tools/call":
 				if (ctx.computer) return ok(await ctx.computer.run(params.name, params.arguments || {}));
 				try {
-					return ok(ctx.docs ? await callDocTool(browser, params.name, params.arguments || {}, ctx) : await callTool(browser, params.name, params.arguments || {}));
+					return ok(ctx.memory ? await runMemoryTool(params.name, params.arguments || {}, ctx) : ctx.docs ? await callDocTool(browser, params.name, params.arguments || {}, ctx) : await callTool(browser, params.name, params.arguments || {}));
 				} catch (e) {
 					if (e.rpc) throw e;
 					return ok({ ...text(`Error: ${e.message}`), isError: true });

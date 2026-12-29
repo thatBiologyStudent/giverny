@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS = {
 	permissionRules: [], // { decision: "allow" | "deny", kind: "any" | "read" | "edit" | "execute" | "fetch" | "delete" | "other", pattern: "npm test*" }
 	mcpServers: [], // { name, type: "stdio" | "http", command, args: [], env: {}, url, headers: {}, enabled, spaces: ["code","work"] }
 	browser: { code: true, work: false },
+	memory: true, // notes across chats and the search over earlier chats (server/memory.js)
 	docTools: true, // the agent's document tools: view_document, read_document, create_pdf, pdf_info, edit_pdf, find_figures, crop_figures
 	// Computer use (Windows): desktop tools per space, the model that finds click targets, apps never controlled.
 	computer: { code: false, work: false, locatorModel: "zai-glm-5-3-flash", blocked: DEFAULT_BLOCKED },

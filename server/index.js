@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { AgentHost, BUILTIN_AGENTS } from "./agents.js";
 import { Browser } from "./browser.js";
 import { listDirs, listTree, readProjectFile, searchFiles } from "./files.js";
+import { chatFromLog, searchChats } from "./chats.js";
+import { Memory } from "./memory.js";
 import { MCP_TOKEN, handleMcp, setDocViewListener } from "./mcp.js";
 import * as docs from "./docs.js";
 import { DEFAULT_BLOCKED, DESKTOP_SUPPORTED, DesktopControl, locatorPrompt, parseLocator } from "./desktop.js";
@@ -186,6 +188,7 @@ AgentHost.mcpServersFor = (h, cwd) => {
 	if (caps.http && browser.exe && config.browserTools !== false && st.browser?.[space]) out.push({ type: "http", name: "browser", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}`, headers: [] });
 	// Document tools: the agent can look at the pages of PDFs and Office files it made.
 	if (caps.http && browser.exe && st.docTools !== false) out.push({ type: "http", name: "documents", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/docs?cwd=${encodeURIComponent(cwd || "")}`, headers: [] });
+	if (caps.http && st.memory !== false) out.push({ type: "http", name: "recall", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/recall?cwd=${encodeURIComponent(cwd || "")}`, headers: [] });
 	// Computer use (Windows): the agent sees and drives desktop apps you allow.
 	if (caps.http && DESKTOP_SUPPORTED && st.computer?.[space]) out.push({ type: "http", name: "computer", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/computer`, headers: [] });
 	for (const m of st.mcpServers || []) {
@@ -195,6 +198,14 @@ AgentHost.mcpServersFor = (h, cwd) => {
 	}
 	return out;
 };
+// Memory across chats: notes in the app's folder, and the search over saved and open chats.
+const memory = new Memory(path.join(settingsLib.APP_DIR, "memory"), isWork);
+const openChats = () => [...hosts.values()].flatMap((h) => [...h.sessions.values()].filter((s) => s.log.length && !s.loading).map((s) => chatFromLog(s.sessionId, state.titles?.[s.sessionId] || s.title || "", s.log)));
+async function chatsFor(cwd, everywhere) {
+	const list = await host(currentDefault()).listSessions();
+	const sessions = new Map(list.filter((x) => everywhere || samePath(x.cwd, cwd)).map((x) => [x.sessionId, { title: state.titles?.[x.sessionId] || x.title || "", cwd: x.cwd }]));
+	return { vibeHome: settingsLib.VIBE_HOME(), open: openChats(), sessions };
+}
 // Plan mode refuses anything that changes files or runs commands, whatever the rules say.
 const PLAN_BLOCKED = new Set(["edit", "delete", "move", "execute"]);
 AgentHost.autoPermission = (s, params) => {
@@ -671,11 +682,12 @@ const server = http.createServer(async (req, res) => {
 		if (p.startsWith("/mcp/")) {
 			const docTools = p === `/mcp/${MCP_TOKEN}/docs`;
 			const computer = p === `/mcp/${MCP_TOKEN}/computer`;
-			if (p !== `/mcp/${MCP_TOKEN}` && !docTools && !computer) return send(res, 404, "not found");
+			const recall = p === `/mcp/${MCP_TOKEN}/recall`;
+			if (p !== `/mcp/${MCP_TOKEN}` && !docTools && !computer && !recall) return send(res, 404, "not found");
 			if (req.method !== "POST") return send(res, 405, "method not allowed", { Allow: "POST" });
 			const body = await readBody(req);
 			const msgs = Array.isArray(body) ? body : [body];
-			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT } : computer ? { computer: desktop } : {})))).filter(Boolean);
+			const out = (await Promise.all(msgs.map((m) => handleMcp(browser, m, recall ? { memory, cwd: url.searchParams.get("cwd") || "", chats: (everywhere) => chatsFor(url.searchParams.get("cwd") || "", everywhere) } : docTools ? { docs: true, cwd: url.searchParams.get("cwd") || "", port: PORT } : computer ? { computer: desktop } : {})))).filter(Boolean);
 			if (!out.length) {
 				res.writeHead(202);
 				return res.end();
@@ -912,6 +924,20 @@ const server = http.createServer(async (req, res) => {
 				return send(res, 400, { error: e.message });
 			}
 			return send(res, 200, listProfiles(home));
+		}
+		// Search inside chats: messages that contain every word of q.
+		if (p === "/api/chat-search" && req.method === "GET") return send(res, 200, { chats: searchChats(settingsLib.VIBE_HOME(), url.searchParams.get("q"), { open: openChats() }) });
+		if (p === "/api/memory") {
+			if (req.method === "POST") {
+				const b = await readBody(req);
+				try {
+					if (b.delete) memory.remove({ scope: b.scope, name: b.delete, cwd: b.folder });
+					else memory.save({ scope: b.scope, name: b.name, text: b.text, cwd: b.folder });
+				} catch (e) {
+					return send(res, 400, { error: e.message });
+				}
+			}
+			return send(res, 200, { notes: memory.all() });
 		}
 		if (p === "/api/instructions") {
 			const scope = url.searchParams.get("scope") === "user" ? "user" : "project";
@@ -1154,7 +1180,13 @@ const server = http.createServer(async (req, res) => {
 				case "prompt": {
 					let blocks = b.prompt;
 					// "Ask when unsure": guidance goes after the first message of a new session only.
-					if (freshSessions.delete(sessionId) && settings().askWhenUnsure !== false && Array.isArray(blocks)) {
+					const fresh = freshSessions.delete(sessionId);
+					if (fresh && settings().memory !== false && Array.isArray(blocks)) {
+						const embedded = h.init?.agentCapabilities?.promptCapabilities?.embeddedContext;
+						const note = memory.guidance(s.cwd, settingsLib.ASK_GUIDANCE_PREFIX);
+						blocks = [...blocks, embedded ? { type: "resource", resource: { uri: "giverny://guidance/memory", mimeType: "text/markdown", text: note } } : { type: "text", text: note }];
+					}
+					if (fresh && settings().askWhenUnsure !== false && Array.isArray(blocks)) {
 						// As an embedded resource when the agent takes them, so it never ends up in the session title.
 						const embedded = h.init?.agentCapabilities?.promptCapabilities?.embeddedContext;
 						const guide = embedded ? { type: "resource", resource: { uri: "giverny://guidance/ask-when-unsure", mimeType: "text/markdown", text: settingsLib.ASK_GUIDANCE } } : { type: "text", text: settingsLib.ASK_GUIDANCE };

@@ -2,6 +2,7 @@
 import { renderMarkdown } from "./markdown.js";
 import { extractText, isTextFile, joinPages, kindOf } from "./doclib.js";
 import { pickerModels, withDefaults } from "./picker-filter.js";
+import { findMessages, wordsOf } from "./chat-find.js";
 
 const $ = (s) => document.querySelector(s);
 // Let append/replaceChildren skip null/false children (conditional UI parts) instead of printing "null".
@@ -126,11 +127,14 @@ function scheduleRender(fn) {
 	rafQueue.add(fn);
 	if (rafQueue.size === 1)
 		requestAnimationFrame(() => {
-			const q = rafQueue;
-			rafQueue = new Set();
-			for (const f of q) f();
+			flushRender();
 			autoscroll();
 		});
+}
+function flushRender() {
+	const q = rafQueue;
+	rafQueue = new Set();
+	for (const f of q) f();
 }
 let stick = true; // at the newest message: new content keeps it in view
 let following = true; // a chat was just opened or reloaded: hold the bottom until you scroll or click in it
@@ -844,6 +848,7 @@ async function loadLog(cs) {
 
 // ---------------- chrome ----------------
 function setActive(id) {
+	if (id !== F.id) closeFind();
 	const prev = activeCs();
 	if (prev) prev.draft = $("#input").value;
 	S.active = id;
@@ -1837,7 +1842,10 @@ const LOCAL_COMMANDS = [
 	{ name: "export", description: "Download this session as Markdown" },
 	{ name: "settings", description: "Open settings" },
 	{ name: "config", description: "Same as /settings" },
-	{ name: "memory", description: "Edit AGENTS.md instructions" },
+	{ name: "memory", description: "Notes the agent keeps across chats" },
+	{ name: "instructions", description: "Edit AGENTS.md instructions" },
+	{ name: "search", description: "Search titles and messages of all chats" },
+	{ name: "find", description: "Find words in this chat" },
 	{ name: "permissions", description: "Permission rules" },
 	{ name: "hooks", description: "Edit hooks" },
 	{ name: "skills", description: "Manage skills" },
@@ -1853,7 +1861,7 @@ const LOCAL_COMMANDS = [
 function handleLocalCommand(cs, text) {
 	const [cmd, ...rest] = text.slice(1).split(/\s+/);
 	const arg = rest.join(" ").trim();
-	const section = { settings: "general", config: "general", memory: "instructions", permissions: "permissions", hooks: "hooks", skills: "skills", agents: "agents", "mcp-servers": "mcp" }[cmd];
+	const section = { settings: "general", config: "general", memory: "memory", instructions: "instructions", permissions: "permissions", hooks: "hooks", skills: "skills", agents: "agents", "mcp-servers": "mcp" }[cmd];
 	if (section) return showSettings(section), true;
 	if (cmd === "plan" && S.space === "code") return setPlanMode(cs, !inPlanMode(cs)).then(() => toast(inPlanMode(cs) ? "Plan mode on" : "Plan mode off")), true;
 	if (cmd === "help") return showHelp(), true;
@@ -1862,6 +1870,8 @@ function handleLocalCommand(cs, text) {
 	if (!cs) return cmd === "new" || cmd === "clear";
 	if (cmd === "new" || cmd === "clear") return newSession(spaceOf(cs.info) === "code" ? cs.info.cwd : null), true;
 	if (cmd === "close") return closeSession(cs.id), true;
+	if (cmd === "search") return showSearch(rest.join(" ")), true;
+	if (cmd === "find") return setTimeout(() => openFind(rest.join(" ") || undefined)), true;
 	if (cmd === "export") return exportSession(cs), true;
 	if (cmd === "rename") {
 		if (!arg) return renameSession(cs), true;
@@ -2029,7 +2039,13 @@ document.addEventListener("keydown", (e) => {
 		cycleMode();
 		return;
 	}
+	if (e.key === "Escape" && !$("#findBar").classList.contains("hidden")) {
+		e.preventDefault();
+		closeFind();
+		return $("#input").focus();
+	}
 	const mod = e.ctrlKey || e.metaKey;
+	if (mod && e.key.toLowerCase() === "f" && cs) return e.preventDefault(), openFind();
 	if (mod && e.key.toLowerCase() === "n") return e.preventDefault(), newSession();
 	if (mod && e.key.toLowerCase() === "k") return e.preventDefault(), showSearch();
 	if (mod && e.key === ",") return e.preventDefault(), showSettings();
@@ -2218,41 +2234,129 @@ function pickFolderInApp() {
 		setTimeout(() => pathInput.focus(), 20);
 	});
 }
-function showSearch() {
-	const input = h("input", { type: "text", placeholder: "Search sessions…" });
+function showSearch(start = "") {
+	const input = h("input", { type: "text", placeholder: "Search titles and messages…", value: start });
 	const results = h("div", { class: "search-results" });
 	let sel = 0;
-	let items = [];
+	let rows = []; // what Enter opens
+	let found = { q: "", chats: [] };
+	let timer = null;
 	const all = () => {
 		const m = new Map();
 		for (const it of S.history) m.set(it.sessionId, it);
 		for (const id of S.order) {
 			const cs = S.sessions.get(id);
-			if (!m.has(id)) m.set(id, { sessionId: id, title: cs.info.title, cwd: cs.info.cwd });
+			if (!m.has(id)) m.set(id, { sessionId: id, title: cs.info.title, cwd: cs.info.cwd, space: spaceOf(cs.info), updatedAt: Date.now() });
 		}
-		return [...m.values()];
+		return m;
 	};
+	const open = async (row) => {
+		closeModal();
+		await openHistory(row.it);
+		if (row.hit && S.active === row.it.sessionId) openFind(found.q, row.hit.back);
+	};
+	const where = (it) => (spaceOf(it) === "work" ? "Work" : basename(it.cwd));
 	const draw = () => {
 		const q = input.value.trim().toLowerCase();
-		items = all().filter((it) => !q || `${it.title || ""} ${it.cwd || ""}`.toLowerCase().includes(q)).slice(0, 60);
-		sel = Math.min(sel, Math.max(0, items.length - 1));
-		results.replaceChildren(
-			...items.map((it, i) =>
-				h("button", { class: `row${i === sel ? " active" : ""}`, onclick: () => (closeModal(), openHistory(it)) }, h("span", { class: "t" }, it.title || "New session"), h("span", { class: "proj-n" }, spaceOf(it) === "work" ? "Work" : basename(it.cwd)), h("span", { class: "when" }, ago(it.updatedAt))),
-			),
-			items.length ? null : h("div", { class: "empty-side" }, "No matching sessions"),
-		);
+		const known = all();
+		const titles = [...known.values()].filter((it) => !q || `${it.title || ""} ${it.cwd || ""}`.toLowerCase().includes(q)).slice(0, q ? 8 : 60);
+		const chats = q && found.q ? found.chats.filter((c) => known.has(c.sessionId)) : [];
+		rows = [...titles.map((it) => ({ it })), ...chats.flatMap((c) => c.hits.map((hit) => ({ it: known.get(c.sessionId), hit })))];
+		sel = Math.min(sel, Math.max(0, rows.length - 1));
+		const row = (r, ...kids) => {
+			const i = rows.indexOf(r);
+			return h("button", { class: `row${i === sel ? " active" : ""}${r.hit ? " hit" : ""}`, onclick: () => open(r) }, ...kids);
+		};
+		const kids = rows.filter((r) => !r.hit).map((r) => row(r, h("span", { class: "t" }, r.it.title || "New session"), h("span", { class: "proj-n" }, where(r.it)), h("span", { class: "when" }, ago(r.it.updatedAt))));
+		if (chats.length) kids.push(h("div", { class: "side-label" }, "In messages"));
+		for (const c of chats) {
+			const it = known.get(c.sessionId);
+			kids.push(h("div", { class: "hit-chat" }, h("b", {}, it.title || "New session"), h("span", {}, `${where(it)} · ${ago(it.updatedAt)} · ${c.total} message${c.total === 1 ? "" : "s"}`)));
+			for (const r of rows.filter((x) => x.hit && x.it === it)) kids.push(row(r, h("span", { class: "who" }, r.hit.role === "user" ? "You" : "Agent"), h("span", { class: "t" }, r.hit.before, h("mark", {}, r.hit.hit), r.hit.after)));
+		}
+		if (!rows.length) kids.push(h("div", { class: "empty-side" }, q.length > 1 && found.q !== q ? "Searching…" : "Nothing found"));
+		results.replaceChildren(...kids);
 	};
-	input.addEventListener("input", () => ((sel = 0), draw()));
+	const look = () => {
+		clearTimeout(timer);
+		const q = input.value.trim().toLowerCase();
+		if (q.length < 2) return (found = { q: "", chats: [] });
+		timer = setTimeout(async () => {
+			const r = await api("GET", `/api/chat-search?q=${encodeURIComponent(q)}`).catch(() => ({ chats: [] }));
+			if (input.value.trim().toLowerCase() !== q) return;
+			found = { q, chats: r.chats };
+			draw();
+		}, 180);
+	};
+	input.addEventListener("input", () => ((sel = 0), look(), draw()));
 	input.addEventListener("keydown", (e) => {
-		if (e.key === "ArrowDown") (sel = Math.min(items.length - 1, sel + 1)), draw(), e.preventDefault();
+		if (e.key === "ArrowDown") (sel = Math.min(rows.length - 1, sel + 1)), draw(), e.preventDefault();
 		if (e.key === "ArrowUp") (sel = Math.max(0, sel - 1)), draw(), e.preventDefault();
-		if (e.key === "Enter" && items[sel]) closeModal(), openHistory(items[sel]);
+		if (e.key.startsWith("Arrow")) results.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+		if (e.key === "Enter" && rows[sel]) open(rows[sel]);
 	});
 	openModal(input, results);
+	$("#modalCard").classList.add("search-card");
+	look();
 	draw();
-	setTimeout(() => input.focus(), 20);
+	input.focus();
+	input.select();
 }
+// ---------- find in the open chat (Ctrl+F) ----------
+const F = { id: null, list: [], at: -1, timer: null };
+/** Opens the find bar; back: start at this matching message, counted from the end. */
+function openFind(q, back = 0) {
+	const cs = activeCs();
+	if (!cs) return;
+	F.id = cs.id;
+	$("#findBar").classList.remove("hidden");
+	if (q !== undefined) $("#findInput").value = q;
+	runFind(back);
+	$("#findInput").focus();
+	$("#findInput").select();
+}
+function closeFind() {
+	if ($("#findBar").classList.contains("hidden")) return;
+	clearTimeout(F.timer);
+	F.list = [];
+	$("#findBar").classList.add("hidden");
+	CSS.highlights?.delete("find");
+	CSS.highlights?.delete("find-now");
+}
+function runFind(back = 0) {
+	flushRender(); // drawing later would drop the marks
+	const cs = activeCs();
+	const found = cs ? findMessages(cs.el, wordsOf($("#findInput").value)) : [];
+	F.list = found.flatMap((m) => m.ranges);
+	if (window.Highlight) CSS.highlights.set("find", new Highlight(...F.list));
+	const start = found[Math.max(0, found.length - 1 - back)];
+	F.at = start ? F.list.indexOf(start.ranges[0]) : -1;
+	showFind();
+}
+function showFind() {
+	$("#findCount").textContent = F.list.length ? `${F.at + 1} of ${F.list.length}` : $("#findInput").value.trim() ? "Not found" : "";
+	const r = F.list[F.at];
+	if (!r) return CSS.highlights?.delete("find-now");
+	if (window.Highlight) CSS.highlights.set("find-now", new Highlight(r));
+	following = stick = false;
+	const t = $("#transcript");
+	t.scrollTop += r.getBoundingClientRect().top - t.getBoundingClientRect().top - t.clientHeight / 3;
+	lastTop = t.scrollTop;
+}
+function stepFind(d) {
+	// A message that was redrawn since (the agent is still writing) took its marks with it.
+	if (F.list.some((r) => !r.startContainer.isConnected || r.collapsed)) return runFind();
+	if (F.list.length) (F.at = (F.at + d + F.list.length) % F.list.length), showFind();
+}
+$("#findInput").addEventListener("input", () => (clearTimeout(F.timer), (F.timer = setTimeout(() => runFind(), 120))));
+$("#findInput").addEventListener("keydown", (e) => {
+	if (e.key === "Enter") e.preventDefault(), stepFind(e.shiftKey ? 1 : -1); // upwards: the newest match comes first
+	if (e.key === "ArrowUp" || e.key === "ArrowDown") e.preventDefault(), stepFind(e.key === "ArrowUp" ? -1 : 1);
+});
+$("#findUp").addEventListener("click", () => stepFind(-1));
+$("#findDown").addEventListener("click", () => stepFind(1));
+$("#findClose").addEventListener("click", closeFind);
+
 async function showConnectors() {
 	const cs = activeCs() || S.order.map((id) => S.sessions.get(id))[0];
 	const body = h("div", { class: "search-results" }, h("div", { class: "muted" }, "Loading…"));
@@ -2337,7 +2441,8 @@ const HELP_ROWS = [
 		["Shift+Tab", "Cycle permission mode"],
 		["1–9", "Answer an approval"],
 		["Ctrl+N", "New session"],
-		["Ctrl+K", "Search sessions"],
+		["Ctrl+K", "Search titles and messages of all chats"],
+		["Ctrl+F", "Find in this chat"],
 		["Ctrl+\\", "Toggle sidebar"],
 		["Ctrl+B", "Toggle side panel"],
 		["Ctrl+`", "Terminal"],
@@ -2928,6 +3033,7 @@ const SETTINGS_SECTIONS = [
 	["permissions", "Permissions"],
 	["context", "Context"],
 	["instructions", "Instructions"],
+	["memory", "Memory"],
 	["skills", "Skills"],
 	["commands", "Commands"],
 	["hooks", "Hooks"],
@@ -4097,6 +4203,49 @@ const SETTINGS_RENDER = {
 		};
 		show();
 		return [...setHead("Skills", "Skills are folders with a SKILL.md the agent loads when a task matches its description. Vibe looks in ~/.vibe/skills, ~/.agents/skills and the project's .vibe/skills."), wrap];
+	},
+	async memory() {
+		const wrap = h("div", {});
+		const post = async (body, done) => {
+			try {
+				show((await api("POST", "/api/memory", body)).notes);
+				toast(done);
+			} catch (e) {
+				toast(e.message, "error");
+			}
+		};
+		const cwd = projectCwd();
+		const form = (n, notes) => {
+			const name = textCtl(n?.name, { placeholder: "prefers-tabs", mono: true });
+			if (n) name.disabled = true;
+			const body = areaCtl(n?.text, 6, { placeholder: "Uses tabs, not spaces, in every project." });
+			let scope = n?.scope || "user";
+			const folder = n?.folder || cwd;
+			wrap.replaceChildren(
+				h("h4", { class: "set-sub" }, n ? "Edit note" : "New note"),
+				setRow("Name", null, name),
+				n || !cwd ? null : setRow("Used in", null, selectCtl(scope, [["user", "Every chat"], ["project", `Chats in ${basename(cwd)}`]], (v) => (scope = v))),
+				body,
+				h("div", { class: "set-actions" }, h("button", { class: "btn", onclick: () => show(notes) }, "Cancel"), h("button", { class: "btn primary", onclick: () => post({ scope, name: name.value, text: body.value, folder: scope === "project" ? folder : undefined }, "Note saved") }, "Save note")),
+			);
+		};
+		const show = (notes) => {
+			const group = (title, list) => (list.length ? [h("h4", { class: "set-sub" }, title), ...list.map((n) => h("div", { class: "set-card" }, h("div", { class: "grow" }, h("div", { class: "set-label mono" }, n.name), h("div", { class: "set-desc" }, n.text)), h("button", { class: "btn", onclick: () => form(n, notes) }, "Edit"), armedBtn("Delete", () => post({ delete: n.name, scope: n.scope, folder: n.folder }, "Note deleted"))))] : []);
+			const folders = [...new Set(notes.filter((n) => n.scope === "project").map((n) => n.folder))];
+			wrap.replaceChildren(
+				...group("Every chat", notes.filter((n) => n.scope === "user")),
+				...folders.flatMap((f) => group(basename(f), notes.filter((n) => n.folder === f))),
+				...(notes.length ? [] : [h("div", { class: "muted set-empty" }, "Nothing saved yet. The agent adds notes as you work, or when you say “remember that…”.")]),
+				h("div", { class: "set-actions" }, h("button", { class: "btn primary", onclick: () => form(null, notes) }, "New note")),
+			);
+		};
+		show((await api("GET", "/api/memory")).notes);
+		return [
+			...setHead("Memory", "Short notes the agent keeps across chats: how you like to work, and what you decided about a project. New chats start with them."),
+			setRow("Remember across chats", "Lets the agent save notes and search your earlier chats in the same project. What it reads goes to the model you use. Applies to new sessions.", toggleCtl(S.settings.memory !== false, (v) => saveSettings({ memory: v }))),
+			wrap,
+			h("p", { class: "set-p" }, "Stored in ~/.giverny/memory. Passwords and keys are refused."),
+		];
 	},
 	async commands() {
 		await refreshCommands();

@@ -295,6 +295,20 @@ async function runTurn(s, text) {
 	];
 	if (wantsPlan) update(s, { sessionUpdate: "plan", entries: plan });
 
+	// "tool <server> <name> {json}": one call to a client tool, to try any of them offline.
+	const direct = /^tool (\w+) (\w+)\s*(\{[\s\S]*\})?\s*$/.exec(text.trim());
+	const server0 = direct && (s.mcp || []).find((m) => m.type === "http" && m.name === direct[1]);
+	if (server0) {
+		const id = `mcp_${randomUUID().slice(0, 8)}`;
+		const args = JSON.parse(direct[3] || "{}");
+		update(s, { sessionUpdate: "tool_call", toolCallId: id, title: `${direct[1]}: ${direct[2]}`, kind: "other", status: "in_progress", rawInput: args });
+		const r = await fetch(server0.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: direct[2], arguments: args } }) }).then((x) => x.json());
+		const content = r.result?.content || [{ type: "text", text: r.error?.message || "no result" }];
+		update(s, { sessionUpdate: "tool_call_update", toolCallId: id, status: r.result?.isError ? "failed" : "completed", content: content.map((c) => ({ type: "content", content: c })) });
+		usage(s);
+		persist(s);
+		return "end_turn";
+	}
 	// A document named in the message: look at it with the client's view_document tool.
 	const docs = (s.mcp || []).find((m) => m.type === "http" && m.name === "documents");
 	const docName = (text.match(/[\w./\\-]+\.(?:pdf|docx|xlsx|pptx|csv)(?![\w])/i) || [])[0];

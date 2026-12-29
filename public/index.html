@@ -44,6 +44,14 @@
 
     <div id="banner" class="banner hidden"></div>
 
+    <div id="findBar" class="hidden" role="search">
+      <input id="findInput" type="text" placeholder="Find in this chat" spellcheck="false" autocomplete="off">
+      <span id="findCount" aria-live="polite"></span>
+      <button class="icon-btn" id="findUp" title="Earlier (Enter)" data-icon="chev-down"></button>
+      <button class="icon-btn" id="findDown" title="Later (Shift+Enter)" data-icon="chev-down"></button>
+      <button class="icon-btn" id="findClose" title="Close (Esc)" data-icon="x"></button>
+    </div>
+
     <section id="transcript">
       <div id="messages"></div>
     </section>

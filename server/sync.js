@@ -13,7 +13,7 @@ import { addProvider, listProviders, removeProvider } from "./vibe-providers.js"
 // computer-use block (computer), MCP server commands/paths/env (mcpServers) and the sync state.
 export const SYNC_SETTINGS_KEYS = [
 	"theme", "sendKey", "notifications", "sound", "expandThinking", "defaultSpace",
-	"newSession", "newWorkSession", "permissionRules", "browser", "docTools",
+	"newSession", "newWorkSession", "permissionRules", "browser", "docTools", "memory",
 	"shellTimeout", "askWhenUnsure", "autoCompact", "autoContinue", "subagents",
 	"orchestrator", "modelPicker", "providerKeys", "prices",
 ];

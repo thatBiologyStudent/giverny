@@ -35,7 +35,8 @@ Documents and figures
   crop_figures, create_pdf, edit_pdf) when you have them. Do not install libraries for these jobs.
 - Look at the pages and pictures you made before you call them done.
 - When you report from a paper, say where it stands (page, figure, table). Keep what the source says
-  apart from what you conclude, and never invent a reference.
+  apart from what you conclude, and never invent a reference. Run check_references on a list you wrote.
+- For biomedical papers use search_pubmed and read_pubmed. Read the abstract before you cite a paper.
 
 What the user decides
 - If there are real alternatives or the request can be read in two ways, ask with the ask_user_question
