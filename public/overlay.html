@@ -16,8 +16,9 @@
 	<body>
 		<span class="dot"></span>
 		<span class="t" id="t">Giverny is using your desktop</span>
-		<button id="stop">Stop <small>Ctrl+Alt+Esc</small></button>
+		<button id="stop">Stop <small id="keys">Ctrl+Alt+Esc</small></button>
 		<script>
+			if (/Mac/.test(navigator.platform)) document.getElementById("keys").textContent = "Ctrl+Option+Esc";
 			window.setLabel = (s) => (document.getElementById("t").textContent = s ? `Giverny is using ${s}` : "Giverny is using your desktop");
 			document.getElementById("stop").onclick = () => fetch("/api/desktop/stop", { method: "POST", headers: { "X-Giverny": "1" } });
 		</script>

@@ -18,7 +18,7 @@ import { Terminals } from "./terminal.js";
 import { Memory } from "./memory.js";
 import { MCP_TOKEN, handleMcp, setDocViewListener } from "./mcp.js";
 import * as docs from "./docs.js";
-import { DEFAULT_BLOCKED, DESKTOP_SUPPORTED, DesktopControl, locatorPrompt, parseLocator } from "./desktop.js";
+import { blockedSetting, DESKTOP_SUPPORTED, DesktopControl, locatorPrompt, parseLocator } from "./desktop.js";
 import { localRuntimes, searchRegistry } from "./mcp-registry.js";
 import { addOAuthServer, configFile as vibeConfigFile, listVibeServers, removeVibeServer } from "./vibe-mcp.js";
 import { inspectSkill, installSkill, skillTarget } from "./skill-import.js";
@@ -212,7 +212,7 @@ AgentHost.mcpServersFor = (h, cwd) => {
 	// Document tools: the agent can look at the pages of PDFs and Office files it made.
 	if (caps.http && browser.exe && st.docTools !== false) out.push({ type: "http", name: "documents", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/docs?cwd=${encodeURIComponent(cwd || "")}`, headers: [] });
 	if (caps.http && st.memory !== false) out.push({ type: "http", name: "recall", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/recall?cwd=${encodeURIComponent(cwd || "")}`, headers: [] });
-	// Computer use (Windows): the agent sees and drives desktop apps you allow.
+	// Computer use: the agent sees and drives desktop apps you allow.
 	if (caps.http && DESKTOP_SUPPORTED && st.computer?.[space]) out.push({ type: "http", name: "computer", url: `http://127.0.0.1:${PORT}/mcp/${MCP_TOKEN}/computer`, headers: [] });
 	for (const m of st.mcpServers || []) {
 		if (m.enabled === false || !(m.spaces || ["code"]).includes(space) || !m.name) continue;
@@ -879,6 +879,11 @@ const server = http.createServer(async (req, res) => {
 		// Sign-in state of each server in Vibe's config, from Vibe's own "/mcp status".
 		// Computer use: state, answering "allow this app?", stop, and taking an app back.
 		if (p === "/api/desktop" && req.method === "GET") return send(res, 200, desktop.state());
+		// macOS permissions: looks, or lets macOS ask for one ({ ask: "ax" | "screen" }).
+		if (p === "/api/desktop/permissions" && req.method === "POST") {
+			const b = await readBody(req);
+			return send(res, 200, { permissions: await desktop.permissions(["ax", "screen"].includes(b.ask) ? b.ask : null) });
+		}
 		if (p === "/api/desktop/answer" && req.method === "POST") {
 			const b = await readBody(req);
 			return send(res, 200, { ok: desktop.answer(String(b.id || ""), !!b.allow) });
@@ -976,7 +981,7 @@ const server = http.createServer(async (req, res) => {
 			return send(res, 200, { recentProjects: state.recentProjects, hiddenProjects: state.hiddenProjects });
 		}
 		if (p === "/api/settings") {
-			if (req.method === "GET") return send(res, 200, { settings: settings(), compactPlan: compactPlan(settings().autoCompact, settingsLib.VIBE_HOME()), hookTypes: settingsLib.HOOK_TYPES, browserAvailable: !!browser.exe, desktopBlocked: DEFAULT_BLOCKED, secretsLocked: settingsLib.secretsLocked(), workDir, vibeHome: settingsLib.VIBE_HOME() });
+			if (req.method === "GET") return send(res, 200, { settings: settings(), compactPlan: compactPlan(settings().autoCompact, settingsLib.VIBE_HOME()), hookTypes: settingsLib.HOOK_TYPES, browserAvailable: !!browser.exe, desktopBlocked: blockedSetting().list, desktopBlockedKey: blockedSetting().key, secretsLocked: settingsLib.secretsLocked(), workDir, vibeHome: settingsLib.VIBE_HOME() });
 			const b = await readBody(req);
 			const next = settingsLib.saveSettings(b);
 			const compactChanged = settingsSideEffects(next, b);

@@ -12,7 +12,7 @@
     "icons": "node build/make-ico.mjs",
     "dist": "node build/make-ico.mjs && electron-builder --win nsis",
     "test": "node --test",
-    "dist:mac": "electron-builder --mac --publish never"
+    "dist:mac": "node build/mac-helper.mjs && electron-builder --mac --publish never"
   },
   "engines": {
     "node": ">=20"

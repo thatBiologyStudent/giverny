@@ -1,9 +1,10 @@
-// Computer use on Windows: the agent sees and drives desktop apps through the "computer" MCP tools.
-// Screenshots, mouse and keyboard go through desktop-helper.cs (compiled once by PowerShell). Safety:
+// Computer use on Windows and macOS: the agent sees and drives desktop apps through the "computer" MCP tools.
+// Screenshots, mouse and keyboard go through a helper: desktop-helper.cs (compiled once by PowerShell), or
+// desktop-helper.swift (packed with the Mac app; compiled once when run from source). Safety:
 // the user approves each app the first time the agent wants it, some apps can never be controlled,
 // input only lands on approved apps, and Stop (button or Ctrl+Alt+Esc) revokes everything at once.
 // Clicks described in words are located by a fast vision model in a hidden Vibe session.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,16 +12,38 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const DESKTOP_SUPPORTED = process.platform === "win32";
+const MAC = process.platform === "darwin";
+export const DESKTOP_SUPPORTED = process.platform === "win32" || MAC;
 
 // Apps that are never controlled: terminals (they run anything), browsers (your signed-in sessions;
 // the agent has its own browser), password managers and system tools.
 export const DEFAULT_BLOCKED = ["cmd", "powershell", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "arc", "1password", "keepass", "keepassxc", "bitwarden", "regedit", "mmc", "taskmgr", "sechealthui", "giverny"];
 const BAD_KEYS = [/(^|\+)win(\+|$)/, /^alt\+tab$/, /^alt\+esc$/, /^ctrl\+esc$/, /^ctrl\+alt\+(del|delete|esc|escape)$/, /^ctrl\+shift\+esc$/];
+// The same on a Mac, by bundle id: names there are translated, and any app can call itself anything.
+export const DEFAULT_BLOCKED_MAC = [
+	"com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+	"com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi", "company.thebrowser.browser", "org.chromium.chromium", "app.zen-browser.zen",
+	"com.apple.passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.lastpass.lastpassmacdesktop",
+	"com.apple.systempreferences", "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts", "com.apple.activitymonitor", "com.apple.diskutility",
+];
+// Where macOS asks for passwords and permissions, and its own surfaces. Not on the list you can edit.
+const NEVER_MAC = ["system", "com.giverny.desktop", "com.apple.securityagent", "com.apple.localauthentication.uiagent", "com.apple.loginwindow", "com.apple.usernotificationcenter", "com.apple.notificationcenterui", "com.apple.coreservices.uiagent", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.dock", "com.apple.spotlight", "com.apple.installer", "com.apple.screensharing"];
+/** Which setting holds the list on this computer, and what is in it at first. */
+export const blockedSetting = (mac = MAC) => (mac ? { key: "blockedMac", list: DEFAULT_BLOCKED_MAC } : { key: "blocked", list: DEFAULT_BLOCKED });
+// Shortcuts that act outside the app: other apps, search, spaces, screenshots, lock, log out, force quit.
+const BAD_KEYS_MAC = [/^(alt\+)?(shift\+)?cmd\+tab$/, /^(alt\+|ctrl\+)?(shift\+)?cmd\+space$/, /^ctrl\+(alt\+)?space$/, /^alt\+(shift\+)?cmd\+(esc|escape)$/, /^ctrl\+alt\+(esc|escape)$/, /^ctrl\+(shift\+)?(up|down|left|right|arrow\w+|\d)$/, /^(ctrl\+)?shift\+cmd\+[3-6]$/, /^ctrl\+cmd\+q$/, /^(alt\+)?shift\+cmd\+q$/, /^alt\+cmd\+d$/, /^f11$/, /^f12$/];
+const MOD_NAMES = { cmd: "cmd", command: "cmd", meta: "cmd", super: "cmd", win: "cmd", "⌘": "cmd", option: "alt", opt: "alt", alt: "alt", "⌥": "alt", control: "ctrl", ctrl: "ctrl", "⌃": "ctrl", shift: "shift", "⇧": "shift" };
+/** "Command+Shift+S" → "shift+cmd+s": one spelling and order, for the check above and the helper. */
+export function macCombo(combo) {
+	const parts = String(combo).toLowerCase().replace(/\s+/g, "").replace(/\+\+$/, "+plus").replace(/^\+$/, "plus").split("+").filter(Boolean);
+	const mods = new Set(parts.map((p) => MOD_NAMES[p]).filter(Boolean));
+	return [...["ctrl", "alt", "shift", "cmd"].filter((m) => mods.has(m)), ...parts.filter((p) => !MOD_NAMES[p])].join("+");
+}
+export const badMacKeys = (combo) => BAD_KEYS_MAC.some((re) => re.test(macCombo(combo)));
 const ASK_TIMEOUT = 120_000;
 const ACTIVE_FOR = 20_000;
 
-export const COMPUTER_TOOLS = [
+const TOOLS = [
 	{
 		name: "desktop_open",
 		description: "Start a desktop program on the user's Windows PC (for example notepad, calc, mspaint, or the path to an app you built) and make it the window you control. The user is asked to allow it first.",
@@ -82,18 +105,29 @@ export const COMPUTER_TOOLS = [
 		inputSchema: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" } }, required: ["x", "y", "x2", "y2"] },
 	},
 ];
+const MAC_TEXT = {
+	desktop_open: "Start an app on the user's Mac (its name, for example TextEdit, its bundle id, or the full path of an .app you built) and make it the window you control. The user is asked to allow it first. A program that is not an .app: start it with your shell, then pick its window with desktop_focus.",
+	desktop_elements: "List the window's controls (buttons, fields, rows…) and the app's menus in the menu bar, with ids and names. Clicking by id is the most reliable way to click. The entries of a menu are listed once it is open. Some apps (games, canvases) list few or none: then describe the target in words instead.",
+	desktop_key: "Press a key or shortcut in the window you control, e.g. enter, esc, tab, cmd+s, cmd+shift+n, cmd+w, f5, down. On a Mac most shortcuts use cmd, not ctrl. Shortcuts that act outside the app (cmd+tab, cmd+space…) are not allowed.",
+};
+export const computerTools = (mac = MAC) => TOOLS.map((t) => (!mac ? t : { ...t, description: MAC_TEXT[t.name] || t.description, ...(t.name === "desktop_open" ? { inputSchema: { type: "object", properties: { app: { type: "string", description: "App name, bundle id, or path of an .app" }, args: { type: "string", description: "The full path of one file to open in it, or command-line arguments" } }, required: ["app"] } } : {}) }));
+export const COMPUTER_TOOLS = computerTools();
 export const COMPUTER_INSTRUCTIONS =
-	"Use the user's Windows desktop apps: open or focus a window, look with desktop_screenshot, then act. Prefer desktop_elements and click by element id; otherwise describe the target in words. Take a new screenshot after actions to check what happened. The user approves each app and can stop you at any time; if they stop you, do not try again unless they ask.";
+	`Use the user's ${MAC ? "Mac" : "Windows"} desktop apps: open or focus a window, look with desktop_screenshot, then act. Prefer desktop_elements and click by element id; otherwise describe the target in words. Take a new screenshot after actions to check what happened. The user approves each app and can stop you at any time; if they stop you, do not try again unless they ask.${MAC ? " Passwords are the user's to type." : ""}`;
 
 const text = (t) => ({ content: [{ type: "text", text: t }] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// What approvals go by: the bundle id on a Mac, the program name on Windows.
+const idOf = (win) => win.key || keyOf(win.exe);
 const keyOf = (exe) => String(exe || "").toLowerCase().replace(/\.exe$/, "");
 class Refused extends Error {}
 
 export class DesktopControl {
-	/** @param {{ broadcast: (ev: object) => void, settings: () => object, locate: (png: string, w: number, h: number, what: string) => Promise<{x:number,y:number,model?:string}>, selfPid?: number }} o */
+	/** @param {{ broadcast: (ev: object) => void, settings: () => object, locate: (png: string, w: number, h: number, what: string) => Promise<{x:number,y:number,model?:string}>, selfPid?: number, mac?: boolean, start?: () => object }} o  mac and start (the helper process) are for tests */
 	constructor(o) {
 		this.o = o;
+		this.mac = o.mac ?? MAC;
+		this.lacks = null; // macOS permissions Giverny does not have: { ax, screen }
 		this.proc = null;
 		this.waiting = new Map(); // helper request id -> {resolve, reject}
 		this.nextId = 1;
@@ -110,6 +144,8 @@ export class DesktopControl {
 	// ---------- helper process ----------
 	#helper() {
 		if (this.proc && !this.proc.killed && this.proc.exitCode === null) return this.ready;
+		if (this.o.start) return this.#connect(this.o.start());
+		if (this.mac) return (this.starting ||= macHelper().then((file) => this.#connect(spawn(file, [], { stdio: ["pipe", "pipe", "pipe"] }))).finally(() => (this.starting = null)));
 		const src = path.join(here, "desktop-helper.cs");
 		const hash = crypto.createHash("sha1").update(fs.readFileSync(src)).digest("hex").slice(0, 10);
 		const dll = path.join(os.homedir(), ".giverny", `desktop-helper-${hash}.dll`);
@@ -118,6 +154,9 @@ export class DesktopControl {
 		// Compiled once per helper version into ~/.giverny, then loaded from there.
 		const script = `$ErrorActionPreference='Stop'; if (-not (Test-Path ${q(dll)})) { Add-Type -TypeDefinition ([IO.File]::ReadAllText(${q(src)})) -ReferencedAssemblies System.Drawing,System.Web.Extensions,UIAutomationClient,UIAutomationTypes,WindowsBase -OutputAssembly ${q(dll)} -OutputType Library }; Add-Type -Path ${q(dll)}; Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Web.Extensions,System.Drawing; [DesktopHelper]::Run()`;
 		const proc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+		return this.#connect(proc);
+	}
+	#connect(proc) {
 		this.proc = proc;
 		let buf = "";
 		let err = "";
@@ -148,7 +187,10 @@ export class DesktopControl {
 				}
 			});
 			proc.stderr.on("data", (d) => (err += d.toString("utf8")));
+			proc.stdin.on("error", () => {});
+			proc.on("error", (e) => (clearTimeout(t), reject(new Error(`The desktop helper did not start: ${e.message}`))));
 			proc.on("exit", () => {
+				if (this.proc !== proc) return; // replaced meanwhile
 				clearTimeout(t);
 				reject(new Error(`The desktop helper stopped. ${err.slice(-400)}`));
 				for (const w of this.waiting.values()) w.reject(new Error("The desktop helper stopped."));
@@ -174,12 +216,13 @@ export class DesktopControl {
 
 	// ---------- approval and stop ----------
 	blocked(win) {
-		const list = this.o.settings().computer?.blocked || DEFAULT_BLOCKED;
-		const k = keyOf(win.exe);
-		return list.map(keyOf).includes(k) || (this.o.selfPid && win.pid === this.o.selfPid);
+		const own = blockedSetting(this.mac);
+		const list = (this.o.settings().computer?.[own.key] || own.list).map(keyOf);
+		if (this.mac && NEVER_MAC.includes(idOf(win))) return true;
+		return list.includes(idOf(win)) || list.includes(keyOf(win.exe)) || (this.mac && !win.pid) || (this.o.selfPid && win.pid === this.o.selfPid);
 	}
 	state() {
-		return { kind: "desktopState", supported: DESKTOP_SUPPORTED, active: !this.stopped && Date.now() - this.lastAction < ACTIVE_FOR, stopped: this.stopped, apps: [...this.approved].map(([key, label]) => ({ key, label })), target: this.target ? { title: this.target.title, app: this.target.exe } : null, asking: [...this.asks].map(([id, a]) => ({ id, ...a.info })) };
+		return { kind: "desktopState", supported: DESKTOP_SUPPORTED, lacks: this.lacks, active: !this.stopped && Date.now() - this.lastAction < ACTIVE_FOR, stopped: this.stopped, apps: [...this.approved].map(([key, label]) => ({ key, label })), target: this.target ? { title: this.target.title, app: this.target.exe } : null, asking: [...this.asks].map(([id, a]) => ({ id, ...a.info })) };
 	}
 	#emit() {
 		this.o.broadcast(this.state());
@@ -208,7 +251,7 @@ export class DesktopControl {
 	}
 	revoke(key) {
 		this.approved.delete(key);
-		if (this.target && keyOf(this.target.exe) === key) this.target = null;
+		if (this.target && idOf(this.target) === key) this.target = null;
 		this.#emit();
 	}
 	answer(id, allow) {
@@ -219,13 +262,37 @@ export class DesktopControl {
 		this.#emit();
 		return true;
 	}
+	// macOS lets a program see and operate others only after you allow it in System Settings.
+	async permissions(ask) {
+		if (!this.mac) return null;
+		let s = await this.call("status");
+		if (ask) s = await this.call("request", { what: ask });
+		if (!s.ax || !s.screen) {
+			// A process keeps the answer it got at its start: ask a new one next time.
+			const old = this.proc;
+			this.proc = null;
+			old?.kill();
+		}
+		const lacks = s.ax && s.screen ? null : { ax: !s.ax, screen: !s.screen };
+		const changed = JSON.stringify(lacks) !== JSON.stringify(this.lacks);
+		this.lacks = lacks;
+		if (changed) this.#emit();
+		return s;
+	}
+	async #allowedByMac() {
+		if (!this.mac || this.trusted) return;
+		const s = await this.permissions();
+		if (!s.ax || !s.screen) throw new Refused(`macOS does not let Giverny ${[!s.screen && "see", !s.ax && "operate"].filter(Boolean).join(" or ")} other apps yet. The user can allow it in Giverny under Settings › Computer use. Tell them, and do not try again until they have.`);
+		this.trusted = true;
+	}
 	#checkStopped() {
 		if (this.stopped) throw new Refused("The user stopped computer use. Do not use the desktop tools again unless the user asks you to.");
 	}
 	async approve(win, why = "control") {
 		this.#checkStopped();
 		if (this.blocked(win)) throw new Refused(`${win.exe || "That app"} can't be controlled: it is on the blocked list (Settings › Computer use).`);
-		const key = keyOf(win.exe);
+		await this.#allowedByMac();
+		const key = idOf(win);
 		if (this.approved.has(key)) return;
 		const id = crypto.randomUUID();
 		const info = { app: win.exe, title: win.title || "", why };
@@ -276,7 +343,7 @@ export class DesktopControl {
 		await this.approve(win);
 		let fg = await this.call("fg");
 		if (!fg || fg.pid !== win.pid) fg = await this.call("focus", { hwnd: win.hwnd });
-		if (!fg || (fg.pid !== win.pid && !this.approved.has(keyOf(fg.exe)))) throw new Error(`Couldn't bring ${win.exe} to the front (${fg?.exe || "another window"} is there). Try desktop_focus.`);
+		if (!fg || (fg.pid !== win.pid && !this.approved.has(idOf(fg)))) throw new Error(`Couldn't bring ${win.exe} to the front (${fg?.exe || "another window"} is there). Try desktop_focus.`);
 		this.#checkStopped();
 		return win;
 	}
@@ -286,7 +353,7 @@ export class DesktopControl {
 	}
 	async #capture(win) {
 		const a = await this.#area(win);
-		const s = await this.call("shot", { ...a, maxW: 1280 });
+		const s = await this.call("shot", { ...a, pid: win.pid, maxW: 1280 });
 		this.shot = { x: s.x, y: s.y, w: s.w, h: s.h, iw: s.iw, ih: s.ih, pid: win.pid };
 		return s;
 	}
@@ -325,7 +392,7 @@ export class DesktopControl {
 	async #checkPoint(p) {
 		const w = await this.call("rootAt", { x: p.x, y: p.y });
 		if (!w) return;
-		if (this.blocked(w) || !this.approved.has(keyOf(w.exe))) throw new Error(`That point is over ${w.title ? `"${w.title}" ` : ""}(${w.exe}), not an app you were allowed to control. Take a new screenshot.`);
+		if (this.blocked(w) || !this.approved.has(idOf(w))) throw new Error(`That point is over ${w.title ? `"${w.title}" ` : ""}(${w.exe}), not an app you were allowed to control. Take a new screenshot.`);
 	}
 
 	// ---------- tools ----------
@@ -335,7 +402,7 @@ export class DesktopControl {
 		return job;
 	}
 	async #run(name, a) {
-		if (!DESKTOP_SUPPORTED) throw new Error("Computer use is only available on Windows for now.");
+		if (!DESKTOP_SUPPORTED && !this.o.start) throw new Error("Computer use works on Windows and macOS only.");
 		try {
 			const r = await this.#tool(name, a);
 			return r;
@@ -351,7 +418,7 @@ export class DesktopControl {
 				// Titles can be private (chats, documents), so only allowed apps show theirs.
 				const lines = all.map((w) => {
 					if (this.blocked(w)) return `w${w.hwnd}  ${w.exe}  (blocked)`;
-					const ok = this.approved.has(keyOf(w.exe));
+					const ok = this.approved.has(idOf(w));
 					return `w${w.hwnd}  ${w.exe}${ok ? `  "${w.title}"  [allowed]` : ""}${w.focused ? "  [front]" : ""}${this.target?.hwnd === w.hwnd ? "  [controlling]" : ""}`;
 				});
 				return text(lines.length ? lines.join("\n") : "No open windows.");
@@ -370,24 +437,26 @@ export class DesktopControl {
 				this.#checkStopped();
 				const app = String(a.app || "").trim();
 				if (!app) throw new Error("Say which program to open.");
-				const base = keyOf(path.basename(app.replace(/^"|"$/g, "")));
-				const probe = { exe: base, title: "", pid: -1 };
+				const found = this.mac ? await this.call("resolve", { file: app.replace(/^"|"$/g, "") }) : null;
+				const base = found ? found.name : keyOf(path.basename(app.replace(/^"|"$/g, "")));
+				const probe = { exe: base, key: found?.key, title: "", pid: -1 };
+				const its = (w) => idOf(w) === idOf(probe);
 				if (this.blocked(probe)) throw new Refused(`${base} can't be controlled: it is on the blocked list (Settings › Computer use).`);
 				await this.approve(probe, "open");
 				const before = new Set((await this.windows()).map((w) => w.hwnd));
-				const { pid } = await this.call("launch", { file: app, args: String(a.args || "") });
+				const { pid } = await this.call("launch", { file: found?.path || app, args: String(a.args || "") });
 				let win = null;
 				for (let i = 0; i < 40 && !win; i++) {
 					await sleep(250);
 					const all = await this.windows();
-					win = all.find((w) => !before.has(w.hwnd) && (w.pid === pid || keyOf(w.exe) === base)) || (i > 8 ? all.find((w) => !before.has(w.hwnd) && !this.blocked(w)) : null);
+					win = all.find((w) => !before.has(w.hwnd) && (w.pid === pid || its(w))) || (i > 8 && !this.mac ? all.find((w) => !before.has(w.hwnd) && !this.blocked(w)) : null);
 					// Single-instance apps open in a window that already exists.
-					if (!win && i > 16) win = all.find((w) => w.focused && keyOf(w.exe) === base) || null;
+					if (!win && i > (this.mac ? 6 : 16)) win = all.find((w) => w.focused && its(w)) || null;
 				}
 				if (!win) return text(`Started ${app}, but no new window appeared within 10 seconds. Check with desktop_windows.`);
 				if (this.blocked(win)) throw new Refused(`${app} opened ${win.exe}, which is on the blocked list.`);
 				// Opening it was approved; the window it made belongs to that app.
-				if (!this.approved.has(keyOf(win.exe))) this.approved.set(keyOf(win.exe), `${win.title} — ${win.exe}`);
+				if (!this.approved.has(idOf(win))) this.approved.set(idOf(win), `${win.title} — ${win.exe}`);
 				await this.call("focus", { hwnd: win.hwnd });
 				this.target = win;
 				this.shot = null;
@@ -437,20 +506,20 @@ export class DesktopControl {
 					how = ` into ${p.how}`;
 				}
 				const fg = await this.call("fg");
-				if (!fg || !this.approved.has(keyOf(fg.exe)) || this.blocked(fg)) throw new Error(`${fg?.exe || "Another app"} is in front now, so nothing was typed.`);
+				if (!fg || !this.approved.has(idOf(fg)) || this.blocked(fg)) throw new Error(`${fg?.exe || "Another app"} is in front now, so nothing was typed.`);
 				this.#checkStopped();
-				if (a.clear) await this.call("keys", { combo: "ctrl+a" });
+				if (a.clear) await this.call("keys", { combo: this.mac ? "cmd+a" : "ctrl+a" });
 				await this.call("type", { text: String(a.text ?? "") });
 				this.#touch();
 				return text(`Typed ${JSON.stringify(String(a.text ?? "").slice(0, 80))}${how}.`);
 			}
 			case "desktop_key": {
-				const combo = String(a.keys || "").toLowerCase().replace(/\s+/g, "");
+				const combo = this.mac ? macCombo(a.keys || "") : String(a.keys || "").toLowerCase().replace(/\s+/g, "");
 				if (!combo) throw new Error("Say which keys.");
-				if (BAD_KEYS.some((re) => re.test(combo))) throw new Refused(`${combo} is not allowed: it acts outside the app you control.`);
+				if (this.mac ? badMacKeys(combo) : BAD_KEYS.some((re) => re.test(combo))) throw new Refused(`${combo} is not allowed: it acts outside the app you control.`);
 				await this.#prepare();
 				const fg = await this.call("fg");
-				if (!fg || !this.approved.has(keyOf(fg.exe)) || this.blocked(fg)) throw new Error(`${fg?.exe || "Another app"} is in front now, so no key was pressed.`);
+				if (!fg || !this.approved.has(idOf(fg)) || this.blocked(fg)) throw new Error(`${fg?.exe || "Another app"} is in front now, so no key was pressed.`);
 				this.#checkStopped();
 				await this.call("keys", { combo });
 				this.#touch();
@@ -480,6 +549,26 @@ export class DesktopControl {
 		}
 		throw Object.assign(new Error(`Unknown tool ${name}`), { rpc: -32602 });
 	}
+}
+
+// The Mac helper: packed with the app, or compiled from source into ~/.giverny once per version.
+async function macHelper() {
+	const src = path.join(here, "desktop-helper.swift");
+	const hash = crypto.createHash("sha1").update(fs.readFileSync(src)).digest("hex");
+	const packed = path.join(here, "bin", "desktop-helper-mac");
+	if (fs.existsSync(packed) && fs.readFileSync(`${packed}.sha1`, "utf8").trim() === hash) return packed;
+	const file = path.join(os.homedir(), ".giverny", `desktop-helper-${hash.slice(0, 10)}`);
+	if (fs.existsSync(file)) return file;
+	const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { timeout: 180_000 }, (e, out, err) => (e ? reject(new Error(String(err || e.message).slice(-400))) : resolve(out))));
+	// Without the tools, calling swiftc would open an install window.
+	await run("xcode-select", ["-p"]).catch(() => {
+		throw new Error("Run from source, computer use needs Apple's command line tools (xcode-select --install). The packaged app has all it needs.");
+	});
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const tmp = `${file}.${process.pid}.tmp`;
+	await run("swiftc", ["-swift-version", "5", "-parse-as-library", "-O", src, "-o", tmp]);
+	fs.renameSync(tmp, file);
+	return file;
 }
 
 // The locator's question, and reading its answer.

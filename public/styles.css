@@ -796,3 +796,4 @@ html.os-darwin.desktop #app.canvas.collapsed #topbar { padding-left: 14px; }
 .git-new-row { display: flex; gap: 6px; padding: 2px 8px 8px; } .git-new { flex: 1; min-width: 150px; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 13px; }
 .row-mark { display: flex; color: var(--faint); } .row-mark svg.i { width: 13px; height: 13px; }
 .copy-chip.on { color: var(--accent); }
+.ok-txt { color: var(--ok); font-size: 13px; }

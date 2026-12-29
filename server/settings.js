@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_BLOCKED } from "./desktop.js";
+import { DEFAULT_BLOCKED, DEFAULT_BLOCKED_MAC } from "./desktop.js";
 import { isInboxHook } from "./legacy.js";
 import * as secrets from "./secrets.js";
 
@@ -34,8 +34,8 @@ export const DEFAULT_SETTINGS = {
 	browser: { code: true, work: false },
 	memory: true, // notes across chats and the search over earlier chats (server/memory.js)
 	docTools: true, // the agent's document tools: view_document, read_document, create_pdf, pdf_info, edit_pdf, find_figures, crop_figures, data_info
-	// Computer use (Windows): desktop tools per space, the model that finds click targets, apps never controlled.
-	computer: { code: false, work: false, locatorModel: "zai-glm-5-3-flash", blocked: DEFAULT_BLOCKED },
+	// Computer use: desktop tools per space, the model that finds click targets, apps never controlled.
+	computer: { code: false, work: false, locatorModel: "zai-glm-5-3-flash", blocked: DEFAULT_BLOCKED, blockedMac: DEFAULT_BLOCKED_MAC },
 	shellTimeout: 120,
 	askWhenUnsure: true, // first message of a new session asks the agent to ask before ambiguous decisions
 	autoCompact: { enabled: false, tokens: 280000 }, // on: Vibe compacts each model at this many tokens, or the most its window allows (written to Vibe's config); off: Vibe's own thresholds

@@ -4648,12 +4648,14 @@ const SETTINGS_RENDER = {
 	},
 	computer() {
 		const st = S.settings.computer || {};
-		const head = setHead("Computer use", "Lets the agent open and use desktop apps on this PC, to test programs it builds: it takes screenshots, clicks and types. It asks you the first time it wants each app.");
-		if (S.desktop?.supported === false || (DESKTOP && window.desktop.platform !== "win32")) return [...head, h("div", { class: "note" }, "Computer use works on Windows only for now.")];
+		const head = setHead("Computer use", "Lets the agent open and use desktop apps on this computer, to test programs it builds: it takes screenshots, clicks and types. It asks you the first time it wants each app.");
+		if (S.desktop?.supported === false) return [...head, h("div", { class: "note" }, "Computer use works on Windows and macOS.")];
+		const listKey = S.settingsMeta?.desktopBlockedKey || "blocked";
+		const mac = listKey === "blockedMac";
 		const models = settingsModels(knownOptions("model"));
 		const modelCtl = models.length ? selectCtl(st.locatorModel || "", [["", "Session's model"], ...models.map((o) => [o.value, o.name || o.value]), ...(st.locatorModel && !models.some((o) => o.value === st.locatorModel) ? [[st.locatorModel, st.locatorModel]] : [])], (v) => saveSettings({ computer: { locatorModel: v } })) : textCtl(st.locatorModel || "", { placeholder: "zai-glm-5-3-flash", mono: true });
 		if (!models.length) modelCtl.addEventListener("change", () => saveSettings({ computer: { locatorModel: modelCtl.value.trim() } }));
-		const blocked = areaCtl((st.blocked || []).join("\n"), 6, { placeholder: "one app per line, e.g. chrome" });
+		const blocked = areaCtl((st[listKey] || []).join("\n"), 6, { placeholder: mac ? "one app per line: its name or bundle id, e.g. com.google.chrome" : "one app per line, e.g. chrome" });
 		const allowed = h("div", { class: "set-list" });
 		const drawAllowed = () => {
 			const apps = S.desktop?.apps || [];
@@ -4674,6 +4676,7 @@ const SETTINGS_RENDER = {
 		drawAllowed();
 		return [
 			...head,
+			...(mac ? [macPermissions()] : []),
 			setRow("In Code sessions", null, toggleCtl(!!st.code, (v) => saveSettings({ computer: { code: v } }))),
 			setRow("In Work sessions", null, toggleCtl(!!st.work, (v) => saveSettings({ computer: { work: v } }))),
 			setRow("Click finder", "The model that finds what the agent describes in words (\u201cthe Save button\u201d) on a screenshot. GLM 5.3 Flash was the most accurate and the fastest in testing.", modelCtl),
@@ -4682,15 +4685,15 @@ const SETTINGS_RENDER = {
 			allowed,
 			h("div", { class: "set-actions" }, h("button", { class: "btn danger-btn", onclick: () => api("POST", "/api/desktop/stop").catch((e) => toast(e.message, "error")) }, "Stop and take back all")),
 			h("h4", { class: "set-sub" }, "Never control"),
-			h("p", { class: "set-p" }, "Apps the agent can't control at all, by program name. Terminals can run anything and browsers hold your signed-in accounts (the agent has its own browser for web pages)."),
+			h("p", { class: "set-p" }, `Apps the agent can't control at all, by ${mac ? "name or bundle id" : "program name"}. Terminals can run anything and browsers hold your signed-in accounts (the agent has its own browser for web pages).${mac ? " Password and permission questions of macOS are always off limits." : ""}`),
 			blocked,
 			h(
 				"div",
 				{ class: "set-actions" },
-				h("button", { class: "btn", onclick: async () => (await saveSettings({ computer: { blocked: S.settingsMeta?.desktopBlocked || [] } }), showSettings("computer")) }, "Reset list"),
-				h("button", { class: "btn primary", onclick: () => saveSettings({ computer: { blocked: blocked.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } }, false) }, "Save list"),
+				h("button", { class: "btn", onclick: async () => (await saveSettings({ computer: { [listKey]: S.settingsMeta?.desktopBlocked || [] } }), showSettings("computer")) }, "Reset list"),
+				h("button", { class: "btn primary", onclick: () => saveSettings({ computer: { [listKey]: blocked.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } }, false) }, "Save list"),
 			),
-			h("p", { class: "set-p" }, `Applies to sessions opened after the change. Stop the agent at any time with the Stop button${DESKTOP ? " or Ctrl+Alt+Esc" : ""}. Screenshots of the apps you allow are sent to Mistral (and to the click finder model) like any other message.`),
+			h("p", { class: "set-p" }, `Applies to sessions opened after the change. Stop the agent at any time with the Stop button${DESKTOP ? ` or ${STOP_KEYS}` : ""}. Screenshots of the apps you allow are sent to Mistral (and to the click finder model) like any other message.`),
 		];
 	},
 	browser() {
@@ -5187,6 +5190,29 @@ const terminal = setupTerminal({
 });
 
 // ---------------- computer use ----------------
+const STOP_KEYS = window.desktop?.platform === "darwin" ? "Ctrl+Option+Esc" : "Ctrl+Alt+Esc";
+// macOS lets an app see and operate others only when you switch it on in System Settings.
+function macPermissions() {
+	const box = h("div", {});
+	const load = async (ask) => {
+		let p;
+		try {
+			p = (await api("POST", "/api/desktop/permissions", ask ? { ask } : {})).permissions;
+		} catch (e) {
+			return box.replaceChildren(h("div", { class: "note warn" }, e.message));
+		}
+		const row = (name, what, id, ok) => setRow(name, what, ok ? h("span", { class: "ok-txt" }, "Allowed") : h("button", { class: "btn", onclick: () => load(id) }, "Allow…"));
+		box.replaceChildren(
+			h("h4", { class: "set-sub" }, "macOS permissions"),
+			row("Screen recording", "To take screenshots of the apps you allow. macOS asks, or opens System Settings › Privacy & Security, where you switch Giverny on.", "screen", p.screen),
+			row("Accessibility", "To click, type and read the names of buttons.", "ax", p.ax),
+			p.ax && p.screen ? null : h("div", { class: "set-actions" }, h("button", { class: "btn", onclick: () => load() }, "Check again")),
+			p.ax && p.screen ? null : h("p", { class: "set-p" }, "Giverny is not signed with an Apple certificate, so macOS forgets these after an update, even if the switch still looks on. Then remove Giverny from the list with the minus button and allow it again."),
+		);
+	};
+	load();
+	return box;
+}
 // The agent asks before it controls each app; while it acts, a bar (and in the desktop app a small
 // always-on-top window plus Ctrl+Alt+Esc) lets you stop it.
 function onDesktopState(st) {
@@ -5211,7 +5237,7 @@ function drawDesktopAsk() {
 	box.replaceChildren(
 		h("div", { class: "desk-ask-title" }, a.why === "open" ? `Let the agent open and use ${a.app}?` : `Let the agent control ${a.app}?`),
 		a.title ? h("div", { class: "muted desk-ask-sub" }, a.title) : null,
-		h("p", { class: "desk-ask-p" }, `It sees this app's windows and can click and type in them until you press Stop${DESKTOP ? " (Ctrl+Alt+Esc)" : ""} or quit Giverny.`),
+		h("p", { class: "desk-ask-p" }, `It sees this app's windows and can click and type in them until you press Stop${DESKTOP ? ` (${STOP_KEYS})` : ""} or quit Giverny.`),
 		h("div", { class: "desk-ask-btns" }, h("button", { class: "btn", onclick: () => answer(false) }, "Deny"), h("button", { class: "btn primary", onclick: () => answer(true) }, "Allow")),
 	);
 }
@@ -5220,7 +5246,7 @@ function drawDesktopBar() {
 	const st = S.desktop;
 	if (!st?.active) return bar?.remove();
 	if (!bar) document.body.append((bar = h("div", { id: "desktopBar", class: "desk-bar" })));
-	bar.replaceChildren(h("span", { class: "desk-dot" }), h("span", {}, `Agent is using ${st.target?.app || "your desktop"}`), h("button", { class: "btn danger-btn", onclick: desktopStop }, DESKTOP ? "Stop (Ctrl+Alt+Esc)" : "Stop"));
+	bar.replaceChildren(h("span", { class: "desk-dot" }), h("span", {}, `Agent is using ${st.target?.app || "your desktop"}`), h("button", { class: "btn danger-btn", onclick: desktopStop }, DESKTOP ? `Stop (${STOP_KEYS})` : "Stop"));
 }
 
 // ---------------- canvas ----------------

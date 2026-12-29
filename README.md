@@ -287,7 +287,7 @@ The document tools are on by default (Settings → Browser → Document tools).
 | MCP servers | Extra MCP servers (local command or HTTP) passed to new Code and/or Work sessions |
 | MCP servers (catalog) | **Browse catalog…** searches the official [MCP Registry](https://registry.modelcontextprotocol.io) (servers from the publisher's own namespace first, marked *Official*). Pick one, fill in the keys it asks for and add it: npm packages run with `npx`, Python ones with `uvx`, hosted ones connect over HTTP. The app warns when Node, uv or Docker is missing. Hosted servers that sign in with OAuth (Vercel, Notion, Linear…) use **Add and sign in**: the app writes them to Vibe's own `config.toml` (the old one is kept as `config.toml.bak`), runs Vibe's `/mcp login` in a background session and opens the sign-in page in your browser. They are listed under *Signed in through Vibe*, with **Sign in** (again) and **Remove** |
 | Browser | Give the agent the browser tools in Code and/or Work sessions. **Document tools**: see [Documents](#documents) |
-| Computer use | (Windows) Let the agent use desktop apps in Code and/or Work sessions, pick the click-finder model, see and take back allowed apps, edit the never-control list. See below |
+| Computer use | Let the agent use desktop apps in Code and/or Work sessions, pick the click-finder model, see and take back allowed apps, edit the never-control list. See below |
 | Prices | Override model prices |
 | Account | Plan, allowance, connectors, sign-in, restart |
 
@@ -297,7 +297,7 @@ App settings are stored in `~/.giverny/settings.json`. With `--mock`, settings a
 The agent asks before it uses the browser, like its other tools. Set `"browserTools": false` in `config.json` to turn
 it off, or `"browserPath"` to use another Chromium-based browser.
 
-### Computer use (Windows)
+### Computer use (Windows and macOS)
 
 Off by default; turn it on in Settings → Computer use. The agent can then open and use desktop programs,
 for example to test an app it just built. It gets these tools: `desktop_open`, `desktop_windows`,
@@ -305,7 +305,7 @@ for example to test an app it just built. It gets these tools: `desktop_open`, `
 `desktop_key`, `desktop_scroll` and `desktop_drag`.
 
 - **Finding things to click.** `desktop_elements` lists the window's buttons, fields and list items
-  (Windows UI Automation), and the agent clicks them by id. For anything without a name (a canvas, a
+  (Windows UI Automation, or Accessibility on a Mac, where the menus of the menu bar are listed too), and the agent clicks them by id. For anything without a name (a canvas, a
   coloured square, a game) it describes the target in words. A separate, hidden Vibe session then finds
   that point on the screenshot. It uses the **click finder** model, GLM 5.3 Flash by default, which was
   the most accurate and the fastest in testing (a few seconds a click; the first one is slower).
@@ -321,7 +321,15 @@ for example to test an app it just built. It gets these tools: `desktop_open`, `
   approval; the agent can only ask again after your next message.
 - Screenshots of the apps you allow go to Mistral, and to the click-finder model, like any other
   message.
-- Not on the Mac build yet.
+- **On a Mac** (macOS 14 or newer) you first allow Giverny two things, in Settings → Computer use: *Screen
+  Recording*, to see, and *Accessibility*, to click and type. Giverny is not signed with an Apple certificate, so
+  macOS forgets both after an update; then remove Giverny from the two lists in System Settings and allow it again.
+  Apps are allowed and blocked by their bundle id, not their name. System Settings, Script Editor, Shortcuts,
+  Automator, Keychain Access and Passwords are on the never-control list, and the windows in which macOS asks for
+  passwords or permissions are always off limits. Nothing is typed while a password field is active. Screenshots
+  show only the windows of the app itself, also when another window lies over it. Cmd+Tab, Cmd+Space, screenshots,
+  locking and logging out are refused. The stop key is **Ctrl+Option+Esc**. Run from source, the helper is
+  compiled at its first use and needs Apple's command line tools (`xcode-select --install`).
 
 ### Prices
 
