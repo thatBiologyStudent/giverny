@@ -147,8 +147,8 @@ other pictures a scripted test agent answers.
 
    Sign in once with `vibe` in a terminal, or later in Giverny (sidebar → **Sign in**).
 2. Download Giverny from the [releases](https://github.com/thatBiologyStudent/giverny/releases): the `.dmg` for
-   your Mac (`arm64` for Apple silicon, `x64` for Intel). **The Windows installer follows after New Year**; until
-   then you can [build it yourself](#build-it-yourself).
+   your Mac (`arm64` for Apple silicon, `x64` for Intel), or
+   `Giverny-Setup-<version>.exe` for Windows. You can also [build it yourself](#build-it-yourself).
 3. The app is not signed with a paid certificate, so your system asks once:
    - macOS: open it, then **System Settings → Privacy & Security → Open Anyway**.
    - Windows: **More info → Run anyway**. The installer needs no admin rights.
