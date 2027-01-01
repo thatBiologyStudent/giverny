@@ -12,13 +12,14 @@ import { handleMcp } from "../server/mcp.js";
 import { createSheet, pngWithDpi } from "../server/office.js";
 import { csvRows, readSheets, setCell, sheetPage, writeXlsx } from "../server/sheets.js";
 import { Styles } from "../server/styles.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-sheets-"));
 const browser = new Browser({ profile: path.join(dir, "profile") });
 const skip = browser.exe ? false : "no browser installed";
-after(() => {
+after(async () => {
 	browser.stop();
-	fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(dir);
 });
 const calc = (rows, names) => new Calculator([{ name: "A", rows }, { name: "My data", rows: [[7, 8]] }], { names, format: (v, f) => `${f}:${v}` });
 const val = (f, rows = []) => calc([[f, ...(rows[0] || [])], ...rows.slice(1)]).value(0, 0, 0);

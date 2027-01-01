@@ -4,7 +4,7 @@
 
 A desktop app for [Mistral Vibe](https://github.com/mistralai/mistral-vibe), for code and for research.
 
-**[Download for macOS](https://github.com/thatBiologyStudent/giverny/releases/latest)** · Windows follows after New Year
+**[Download for macOS and Windows](https://github.com/thatBiologyStudent/giverny/releases/latest)**
 
 ![Slides with a chart made from a data file; a comment is being written on the chart](brand/screenshots/canvas.png)
 

@@ -47,11 +47,12 @@ test("a folder without Git, and the first commit", async () => {
 	await assert.rejects(g.commit(d, "  "), /Write a message/);
 });
 test("staged and unstaged parts, odd names, counts and diffs", async () => {
-	const d = await repo({ "a.txt": "one\ntwo\n", "über [1] *.txt": "x\n", "gone.txt": "x\n" });
+	const odd = process.platform === "win32" ? "über [1].txt" : "über [1] *.txt"; // Windows forbids "*" in file names
+	const d = await repo({ "a.txt": "one\ntwo\n", [odd]: "x\n", "gone.txt": "x\n" });
 	put(d, "a.txt", "one\nTWO\n");
 	await g.stage(d, ["a.txt"]);
 	put(d, "a.txt", "one\nTWO\nthree\n");
-	put(d, "über [1] *.txt", "y\n");
+	put(d, odd, "y\n");
 	put(d, "new dir/n.txt", "hello");
 	put(d, "pic.bin", Buffer.from([1, 0, 2]));
 	put(d, ".env", "KEY=1");
@@ -64,13 +65,13 @@ test("staged and unstaged parts, odd names, counts and diffs", async () => {
 	assert.match((await g.diff(d, "a.txt")).patch, /\+three/);
 	assert.equal((await g.diff(d, "new dir/n.txt")).text, "hello");
 	assert.equal((await g.diff(d, "pic.bin")).binary, true);
-	await g.stage(d, ["über [1] *.txt"]); // exactly this file, not a pattern
-	assert.deepEqual((await g.info(d)).files.filter((f) => f.staged).map((f) => f.path).sort(), ["a.txt", "über [1] *.txt"].sort());
+	await g.stage(d, [odd]); // exactly this file, not a pattern
+	assert.deepEqual((await g.info(d)).files.filter((f) => f.staged).map((f) => f.path).sort(), ["a.txt", odd].sort());
 	await g.unstage(d, ["a.txt"]);
 	assert.equal((await file(d, "a.txt")).staged, "");
 	const m = await g.forMessage(d);
 	assert.match(m.text, /changed file: über/);
-	await g.unstage(d, ["über [1] *.txt"]);
+	await g.unstage(d, [odd]);
 	const all = (await g.forMessage(d)).text;
 	assert.match(all, /new file: \.env/);
 	assert.doesNotMatch(all, /KEY=1/);

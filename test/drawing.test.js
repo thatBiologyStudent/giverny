@@ -9,13 +9,14 @@ import { htmlKind, inject } from "../server/canvas.js";
 import { setColor } from "../server/canvas-sessions.js";
 import { createImage } from "../server/office.js";
 import { PARTS, partsList, withParts } from "../server/parts.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-drawing-"));
 const browser = new Browser({ profile: path.join(dir, "profile") });
 const skip = browser.exe ? false : "no browser installed";
-after(() => {
+after(async () => {
 	browser.stop();
-	fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(dir);
 });
 
 test("every part is sound and listed", () => {

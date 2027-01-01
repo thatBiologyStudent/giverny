@@ -8,12 +8,13 @@ import { renderMarkdown } from "../public/markdown.js";
 import { Browser } from "../server/browser.js";
 import { handleMcp, pagesText } from "../server/mcp.js";
 import { createPdf, markdownPage, texErrors } from "../server/pdf.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-pdftest-"));
 const browser = new Browser({ profile: path.join(dir, "profile") });
-after(() => {
+after(async () => {
 	browser.stop();
-	fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(dir);
 });
 
 test("the documents server offers viewing, reading and making PDFs", async () => {

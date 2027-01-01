@@ -11,6 +11,7 @@ import { Browser } from "../server/browser.js";
 import { cropFigures, figuresText, findFigures } from "../server/figures.js";
 import { createPdf } from "../server/pdf.js";
 import { PDFDocument, degrees, rgb } from "../server/vendor/pdf-lib.min.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-figtest-"));
@@ -27,10 +28,10 @@ before(async () => {
 	}
 	throw new Error("The server did not start");
 });
-after(() => {
+after(async () => {
 	child?.kill();
 	browser.stop();
-	fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(dir);
 });
 
 // Six pages of 400 x 600 with a logo on each but the turned one. Page 1: an image; page 2: a drawing; page 3: text only; page 4: turned.

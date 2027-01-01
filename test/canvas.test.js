@@ -12,15 +12,16 @@ import { Canvas, htmlKind, inject, insideOf, startCommand, urlIn, viewables } fr
 import { CanvasSessions, commentsText, replaceText } from "../server/canvas-sessions.js";
 import { createDocument, createSlides } from "../server/office.js";
 import { Versions } from "../server/versions.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const JSZip = createRequire(import.meta.url)("../server/vendor/jszip.cjs");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-canvas-"));
 const browser = new Browser({ profile: path.join(tmp, "profile") });
 const canvas = new Canvas({ versionsDir: path.join(tmp, "versions"), secrets: () => ["SECRET_KEY"] });
-after(() => {
+after(async () => {
 	browser.stop();
 	canvas.close();
-	fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(tmp);
 });
 let n = 0;
 const project = (files) => {
@@ -55,13 +56,17 @@ test("kinds of pages, and what a project has to show", () => {
 test("previews serve only what is inside the folder, and no hidden files", async () => {
 	const root = project({ "index.html": "<html><head></head><body>hello</body></html>", ".env": "KEY=1", "sub/index.html": "sub", "big.txt": "0123456789", "a.md": "# Title" });
 	fs.writeFileSync(path.join(tmp, "outside.txt"), "outside");
-	fs.symlinkSync(path.join(tmp, "outside.txt"), path.join(root, "link.txt"));
+	// Windows cannot create file symlinks without admin rights, but directory junctions work there.
+	fs.mkdirSync(path.join(tmp, "outside-dir"));
+	fs.writeFileSync(path.join(tmp, "outside-dir", "secret.txt"), "outside");
+	fs.symlinkSync(path.join(tmp, "outside-dir"), path.join(root, "linkdir"), "junction");
+	if (process.platform !== "win32") fs.symlinkSync(path.join(tmp, "outside.txt"), path.join(root, "link.txt"));
 	const p = await canvas.project(root);
 	const get = (x, h) => raw(p.port, x, h);
 	const home = await get("/");
 	assert.match(home.body, /frame\.js.*hello/s);
 	assert.match(home.headers["content-security-policy"], /frame-ancestors/);
-	for (const bad of ["/.env", "/../outside.txt", "/%2e%2e/outside.txt", "/..%2foutside.txt", "/link.txt", "/sub/../../outside.txt"]) assert.equal((await get(bad)).status, 404, bad);
+	for (const bad of ["/.env", "/../outside.txt", "/%2e%2e/outside.txt", "/..%2foutside.txt", "/linkdir/secret.txt", "/link.txt", "/sub/../../outside.txt"]) assert.equal((await get(bad)).status, 404, bad);
 	assert.equal((await get("/", { host: "evil.example" })).status, 403);
 	assert.equal((await get("/sub")).status, 302);
 	assert.equal((await get("/big.txt", { range: "bytes=2-4" })).body, "234");

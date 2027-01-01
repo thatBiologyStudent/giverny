@@ -11,18 +11,21 @@ import { CanvasSessions } from "../server/canvas-sessions.js";
 import { capturePage, createImage, createSlides } from "../server/office.js";
 import { describeData, numberIn, pinData, plotFrom, readTables, resolvePlot, summary, t95, tableOf, withPlots } from "../server/plotdata.js";
 import { xlsx } from "../server/sheets.js";
+import { removeDir } from "../test-helpers/remove-dir.mjs";
 
 const JSZip = createRequire(import.meta.url)("../server/vendor/jszip.cjs");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-plots-"));
 const browser = new Browser({ profile: path.join(dir, "profile") });
 const canvas = new Canvas({ versionsDir: path.join(dir, "versions") });
 const skip = !browser.exe && "no browser installed";
-after(() => {
+after(async () => {
 	browser.stop();
 	canvas.close();
-	fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+	await removeDir(dir);
 });
 const put = (name, text) => (fs.writeFileSync(path.join(dir, name), text), path.join(dir, name));
+// A path as it appears inside the JSON-encoded (and HTML-encoded) data-chart attribute.
+const inJson = (p) => JSON.stringify(p).slice(1, -1);
 const table = (columns, rows) => ({ sheet: "S", columns, rows });
 const X = xlsx();
 {
@@ -116,16 +119,24 @@ test("the page keeps its chart as written; files outside the project stay closed
 	assert.equal(open.match(/data-plot/g).length, 1);
 	assert.match(open, /&quot;values&quot;:\[12,15\]/);
 	assert.match(withPlots(html, root, root), /data-plot="{&quot;error&quot;:&quot;.*not in the project folder/);
-	fs.symlinkSync(path.join(dir, "lab.xlsx"), path.join(root, "link.xlsx"));
-	assert.match(withPlots(html.replace("../lab", "link"), root, root), /not in the project folder/);
+	// Windows cannot create file symlinks without admin rights, but directory junctions work there.
+	const outside = path.join(dir, "outside");
+	fs.mkdirSync(outside);
+	fs.copyFileSync(path.join(dir, "lab.xlsx"), path.join(outside, "lab.xlsx"));
+	fs.symlinkSync(outside, path.join(root, "linkdir"), "junction");
+	assert.match(withPlots(html.replace("../lab.xlsx", "linkdir/lab.xlsx"), root, root), /not in the project folder/);
+	if (process.platform !== "win32") {
+		fs.symlinkSync(path.join(dir, "lab.xlsx"), path.join(root, "link.xlsx"));
+		assert.match(withPlots(html.replace("../lab", "link"), root, root), /not in the project folder/);
+	}
 });
 test("HTML given as text finds its data from the project and beside the output", () => {
 	const out = path.join(dir, "out");
 	fs.mkdirSync(out);
 	put("out/beside.csv", "a,b\nx,1\n");
 	const html = (f) => `<div data-chart='{"data":"${f}","x":"a","y":"b"}'></div>`;
-	assert.ok(pinData(html("beside.csv"), dir, out).includes(path.join(out, "beside.csv")));
-	assert.ok(pinData(html("live.csv"), dir, out).includes(path.join(dir, "live.csv")));
+	assert.ok(pinData(html("beside.csv"), dir, out).includes(inJson(path.join(out, "beside.csv"))));
+	assert.ok(pinData(html("live.csv"), dir, out).includes(inJson(path.join(dir, "live.csv"))));
 	assert.equal(pinData(html("gone.csv"), dir, out), html("gone.csv"));
 	assert.equal(pinData(html("live.csv"), dir, dir), html("live.csv"));
 	assert.match(withPlots(pinData(html("beside.csv"), dir, out), dir), /&quot;values&quot;:\[1\]/);
