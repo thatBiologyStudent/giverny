@@ -1,13 +1,17 @@
 // Settings sync (server/sync.js): payload filtering, the last-write-wins decision, the WebDAV
-// URL and transport (with a stubbed fetch — no network), and the provider block round-trip
-// (in a temporary VIBE_HOME). The settings file is sandboxed with --mock before importing.
+// URL and transport (with a stubbed fetch — no network), and the provider block round-trip.
+// Everything lives in temporary folders: VIBE_HOME for Vibe's config, and a temporary home for the
+// --mock app dir (settings.js's APP_DIR, where providers.json lives) — never the real ~/.vibe or ~/.giverny.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-process.argv.push("--mock"); // settings.js then uses ~/.giverny/mock-settings, never the real file
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-sync-home-"));
+process.env.HOME = fakeHome; // os.homedir() follows these, so the --mock app dir lands in the temp home
+process.env.USERPROFILE = fakeHome;
+process.argv.push("--mock"); // settings.js then uses <temp home>/.giverny/mock-settings, never the real file
 process.env.VIBE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "giverny-sync-"));
 const settingsLib = await import("../server/settings.js");
 const syncLib = await import("../server/sync.js");
@@ -28,6 +32,7 @@ test("payload keeps the shareable settings and drops machine-local ones", () => 
 	const payload = syncLib.buildPayload(settings, [], "2025-01-02T00:00:00.000Z");
 	assert.equal(payload.savedAt, "2025-01-02T00:00:00.000Z");
 	assert.equal(payload.settings.theme, "light");
+	assert.equal(payload.settings.showClaudeCodeChats, false); // the sidebar switch travels with the shareable settings
 	assert.ok(!JSON.stringify(payload).includes("sk-test"));
 	settings.sync.keys = true;
 	const withKeys = syncLib.buildPayload(settings, []);
@@ -207,4 +212,25 @@ test("first sync on a fresh machine adopts the cloud instead of clobbering it", 
 	// leave the mock sandbox inert
 	settingsLib.saveSettings({ sync: { url: "", username: "", appPassword: "", remotePath: "giverny-sync.json", enabled: false } });
 	settingsLib.patchLocal({ syncState: {} });
+});
+
+test("sync still sees our providers after Vibe stripped the comments from config.toml", () => {
+	// clean slate: whatever earlier tests left in the config (ours and the user's own)
+	for (const p of providersLib.listProviders()) providersLib.removeProvider(p.name);
+	providersLib.addProvider({ name: "oursync", apiBase: "https://oursync.example/v1", models: [{ name: "sm1" }] });
+	fs.appendFileSync(configFile(), '\n[[providers]]\nname = "foreign"\napi_base = "https://foreign.example/v1"\n\n[[models]]\nname = "fm1"\nprovider = "foreign"\n'); // the user's own entry
+	// Vibe rewrites config.toml and drops every comment line, markers included
+	fs.writeFileSync(configFile(), fs.readFileSync(configFile(), "utf8").split(/\r?\n/).filter((l) => !l.trim().startsWith("#")).join("\n"));
+	// collectProviders still returns our provider (remembered in providers.json), not the foreign one
+	const collected = syncLib.collectProviders();
+	assert.deepEqual(collected.map((p) => p.name), ["oursync"]);
+	assert.deepEqual(collected[0].models.map((m) => m.name), ["sm1"]);
+	// applying an empty payload removes our provider but leaves the foreign one alone
+	assert.deepEqual(syncLib.applyProviders([]), []);
+	const names = providersLib.listProviders().map((p) => p.name);
+	assert.ok(names.includes("foreign"));
+	assert.ok(!names.includes("oursync"));
+	// adding a foreign provider without replace still throws "already in"
+	assert.throws(() => providersLib.addProvider({ name: "foreign", apiBase: "https://foreign.example/v2", models: [{ name: "x" }] }), /already in/);
+	providersLib.removeProvider("foreign");
 });

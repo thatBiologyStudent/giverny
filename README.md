@@ -113,8 +113,9 @@ sessions, or for one session from the permission menu.
 
 Vibe's Mistral models are only the start. **Settings → Providers** adds any OpenAI-compatible API: OpenAI, aggregators
 like OpenRouter, or a server on your own computer such as Ollama or LM Studio. Enter the address and the key, press
-**Fetch models**, tick the ones you want. They show up in the model menu next to Mistral's, and you can use them for
-a conversation, for subagents and for orchestrator tasks.
+**Fetch models**, tick the models to keep with the provider (extra models and aliases go in the Models field). They show
+up in the model menu next to Mistral's, and you can use them for a conversation, for subagents and for orchestrator
+tasks.
 
 ![Settings: OpenRouter and a local server added as providers](brand/screenshots/providers.png)
 
@@ -175,6 +176,8 @@ Giverny looks for a new version on GitHub at every start and installs it when yo
 ## Work, Code and Canvas
 
 The switch at the top of the sidebar picks a space.
+Chats the Claude Code plugin "mistral-acp" starts in the background stay out of the sidebar and the search;
+Settings › Projects can show them again — nothing is deleted.
 
 - **Code** works in a project folder. Sessions are grouped by project.
 - **Work** is a plain chat without access to your files or shell. Web search and your Mistral connectors stay on, so

@@ -11,6 +11,7 @@ import { AgentHost, BUILTIN_AGENTS } from "./agents.js";
 import { Browser } from "./browser.js";
 import { listDirs, listTree, readProjectFile, searchFiles } from "./files.js";
 import { chatFromLog, searchChats } from "./chats.js";
+import { claudeChatIds } from "./claude-chats.js";
 import { Canvas } from "./canvas.js";
 import { CANVAS_KINDS, CanvasSessions, canvasGuidance, commentsText } from "./canvas-sessions.js";
 import { Styles } from "./styles.js";
@@ -224,6 +225,15 @@ AgentHost.mcpServersFor = (h, cwd) => {
 // Memory across chats: notes in the app's folder, and the search over saved and open chats.
 const memory = new Memory(path.join(settingsLib.APP_DIR, "memory"), isWork);
 const openChats = () => [...hosts.values()].flatMap((h) => [...h.sessions.values()].filter((s) => s.log.length && !s.loading).map((s) => chatFromLog(s.sessionId, state.titles?.[s.sessionId] || s.title || "", s.log)));
+
+// The chats the Claude Code plugin starts in the background, left out of the sidebar history and the
+// search unless Settings › Projects switches them on. Sessions open in Giverny right now (on any
+// host) stay visible, so opening one brings it back into the list.
+const hiddenChats = () => {
+	if (settings().showClaudeCodeChats) return new Set();
+	const open = new Set([...hosts.values()].flatMap((h) => [...h.sessions.keys()]));
+	return new Set([...claudeChatIds()].filter((id) => !open.has(id)));
+};
 async function chatsFor(cwd, everywhere) {
 	const list = await host(currentDefault()).listSessions();
 	const sessions = new Map(list.filter((x) => everywhere || samePath(x.cwd, cwd)).map((x) => [x.sessionId, { title: state.titles?.[x.sessionId] || x.title || "", cwd: x.cwd }]));
@@ -1048,7 +1058,7 @@ const server = http.createServer(async (req, res) => {
 			return send(res, 200, listProfiles(home));
 		}
 		// Search inside chats: messages that contain every word of q.
-		if (p === "/api/chat-search" && req.method === "GET") return send(res, 200, { chats: searchChats(settingsLib.VIBE_HOME(), url.searchParams.get("q"), { open: openChats() }) });
+		if (p === "/api/chat-search" && req.method === "GET") return send(res, 200, { chats: searchChats(settingsLib.VIBE_HOME(), url.searchParams.get("q"), { open: openChats(), skip: hiddenChats() }) });
 		if (p === "/api/memory") {
 			if (req.method === "POST") {
 				const b = await readBody(req);
@@ -1205,7 +1215,9 @@ const server = http.createServer(async (req, res) => {
 			}
 			if (m[2] === "history") {
 				const list = await h.listSessions(url.searchParams.get("cwd") || undefined);
-				return send(res, 200, { sessions: list.map((x) => ({ ...x, ...copyInfo(x.cwd), branchOf: state.branchOf?.[x.sessionId], space: spaceOf(x.cwd), ...(state.titles?.[x.sessionId] ? { title: state.titles[x.sessionId] } : {}) })) });
+				const hidden = hiddenChats();
+				const shown = list.filter((x) => !hidden.has(x.sessionId));
+				return send(res, 200, { sessions: shown.map((x) => ({ ...x, ...copyInfo(x.cwd), branchOf: state.branchOf?.[x.sessionId], space: spaceOf(x.cwd), ...(state.titles?.[x.sessionId] ? { title: state.titles[x.sessionId] } : {}) })), hiddenChats: list.length - shown.length });
 			}
 			if (m[2] === "account") return send(res, 200, await h.account());
 			if (m[2] === "delete-session") {

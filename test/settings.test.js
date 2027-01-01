@@ -42,3 +42,7 @@ test("computer use is off by default and keeps the blocked list", () => {
 	assert.equal(st.computer.locatorModel, "zai-glm-5-3-flash");
 	assert.ok(st.computer.blocked.includes("powershell"));
 });
+
+test("showClaudeCodeChats is off by default", () => {
+	assert.equal(lib.DEFAULT_SETTINGS.showClaudeCodeChats, false);
+});

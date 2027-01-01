@@ -82,3 +82,20 @@ test("memory: user and project notes, limits, and what a new session is told", a
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("chat search: skip leaves chats out before the limit", () => {
+	const home = tmp();
+	try {
+		saveChat(home, "a", [msg("1", "user", "walrus")]);
+		saveChat(home, "b", [msg("1", "user", "walrus")], [], 9);
+		saveChat(home, "c", [msg("1", "user", "walrus")], [], 7);
+		assert.deepEqual(searchChats(home, "walrus").map((c) => c.sessionId), ["b", "c", "a"]);
+		assert.deepEqual(searchChats(home, "walrus", { skip: new Set(["b"]) }).map((c) => c.sessionId), ["c", "a"]);
+		assert.deepEqual(searchChats(home, "walrus", { skip: new Set(["b", "c"]) }).map((c) => c.sessionId), ["a"]);
+		// a skipped chat does not use up the limit
+		assert.deepEqual(searchChats(home, "walrus", { skip: new Set(["b"]), limit: 1 }).map((c) => c.sessionId), ["c"]);
+		assert.deepEqual(searchChats(home, "walrus", { skip: new Set(["a", "b", "c"]) }), []);
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+	}
+});

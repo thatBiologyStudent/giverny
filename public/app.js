@@ -1,7 +1,7 @@
 // Giverny — browser client. Desktop-style chat UI for ACP agents, split into Work (chat), Code (projects) and Canvas (things to look at).
 import { renderMarkdown } from "./markdown.js";
 import { extractText, isTextFile, joinPages, kindOf } from "./doclib.js";
-import { pickerModels, withDefaults } from "./picker-filter.js";
+import { pickerModels, withDefaults, orderCurationRows, ownModelIds, orderTickRows, mergeTickRows, modelsToSave, modelPickerIds, diffPickerIds, applyPickerDiff } from "./picker-filter.js";
 import { findMessages, wordsOf } from "./chat-find.js";
 import { CANVAS_KINDS, setupCanvas } from "./canvas.js";
 import { setupTerminal } from "./terminal.js";
@@ -114,6 +114,7 @@ const S = {
 	order: [], // open session ids, most recent first
 	active: null,
 	history: [],
+	hiddenChats: 0, // how many plugin-started chats the last history answer left out
 	logs: [],
 	space: ["work", "canvas"].includes(localStorage.getItem("acp-space")) ? localStorage.getItem("acp-space") : "code",
 	canvasStyle: "", // the saved style it starts with
@@ -1520,7 +1521,11 @@ function modelMenu(anchor) {
 			if (model) {
 				out.push(h("div", { class: "ph" }, "Model · price per 1M tokens"));
 				// The curated picker (Settings › Models) lists only the included models; the session's current one always stays.
-				for (const o of pickerModels(selectOptions(model), model.currentValue, S.settings?.modelPicker)) out.push(pi(o.name || o.value, () => setConfig(cs, model.id, o.value), { check: o.value === model.currentValue, sub: priceLine(o.price) }));
+				const all = selectOptions(model);
+				const shown = pickerModels(all, model.currentValue, S.settings?.modelPicker);
+				for (const o of shown) out.push(pi(o.name || o.value, () => setConfig(cs, model.id, o.value), { check: o.value === model.currentValue, sub: priceLine(o.price) }));
+				const hidden = all.length - shown.length;
+				if (hidden > 0) out.push(pi(`${hidden} more model${hidden === 1 ? "" : "s"} hidden`, () => showSettings("models"), { sub: "Choose which ones show in Settings › Models" }));
 			}
 			for (const opt of opts) {
 				if (opt === model || opt.category === "mode" || opt.id === "mode") continue;
@@ -1595,8 +1600,10 @@ async function refreshHistory() {
 	try {
 		const r = await api("GET", `/api/agents/${id}/history`);
 		S.history = r.sessions || [];
+		S.hiddenChats = r.hiddenChats || 0;
 	} catch (e) {
 		S.history = [];
+		S.hiddenChats = 0;
 		if (e.authRequired) showSignIn(id);
 	}
 	renderSidebar();
@@ -3432,12 +3439,17 @@ function pickerCuration() {
 	const st = S.settings.modelPicker || { curated: false, included: [] };
 	const included = new Set(st.included || []);
 	const models = allModelOptions();
+	const catalogById = new Map(modelCatalog.map((m) => [m.id, m])); // the /api/models entries, for "Vibe's own"
 	const save = (patch) => saveSettings({ modelPicker: { ...st, ...patch } }, false);
 	const count = h("span", { class: "muted" }, `${included.size} selected`);
 	const rows = h("div", { class: "set-list", style: "max-height:320px;overflow:auto" });
-	const draw = (q = "") => {
+	const matching = (q) => {
 		const query = q.trim().toLowerCase();
-		const shown = models.filter((m) => !query || `${m.name} ${m.value}`.toLowerCase().includes(query));
+		return models.filter((m) => !query || `${m.name} ${m.value}`.toLowerCase().includes(query));
+	};
+	const draw = (q = "") => {
+		// Ticked first, then Vibe's own models, then the rest: the 300-row cap never hides them.
+		const shown = orderCurationRows(matching(q), included, catalogById);
 		const cap = 300;
 		rows.replaceChildren(
 			...shown.slice(0, cap).map((m) => {
@@ -3456,8 +3468,19 @@ function pickerCuration() {
 	const search = h("input", { type: "search", class: "set-in", placeholder: "Search models…", spellcheck: "false" });
 	search.addEventListener("input", () => draw(search.value));
 	draw();
+	// Select all / Clear act on the models matching the current search (all of them when it is empty).
+	const selectMatching = (on) => {
+		for (const m of matching(search.value)) if (on) included.add(m.value);
+		else included.delete(m.value);
+		draw(search.value);
+		count.textContent = `${included.size} selected`;
+	};
 	return [
-		setRow("Curated picker", "On: the chat model menu lists only the ticked models (a session's current model always stays). Off: every model shows.", toggleCtl(!!st.curated, (v) => save({ curated: v }).then((ok) => ok && showSettings("models")))),
+		setRow("Curated picker", "On: the chat model menu lists only the ticked models (a session's current model always stays). Off: every model shows.", toggleCtl(!!st.curated, (v) => {
+			// Turning it on with nothing ticked ticks all of Vibe's own models.
+			if (v && included.size === 0) for (const id of ownModelIds(models, catalogById)) included.add(id);
+			return save({ curated: v, included: [...included] }).then((ok) => ok && showSettings("models"));
+		})),
 		st.curated
 			? setRow("Settings dropdowns", "Off: the Settings model dropdowns (orchestrator tasks, default models, subagents) list only your ticked models too. On: they list every known model.", toggleCtl(!!st.showAllInSettings, (v) => save({ showAllInSettings: v }).then((ok) => ok && showSettings("models"))))
 			: null,
@@ -3470,8 +3493,8 @@ function pickerCuration() {
 						{ class: "set-inline" },
 						search,
 						count,
-						h("button", { class: "btn", onclick: () => (models.forEach((m) => included.add(m.value)), draw(search.value), (count.textContent = `${included.size} selected`)) }, "Select all"),
-						h("button", { class: "btn", onclick: () => (included.clear(), draw(search.value), (count.textContent = "0 selected")) }, "Clear"),
+						h("button", { class: "btn", onclick: () => selectMatching(true) }, "Select all"),
+						h("button", { class: "btn", onclick: () => selectMatching(false) }, "Clear"),
 					),
 					rows,
 					h("div", { class: "set-actions" }, h("button", { class: "btn primary", onclick: () => save({ included: [...included] }).then((ok) => ok && toast("Picker saved")) }, "Save picker")),
@@ -3773,8 +3796,26 @@ const SETTINGS_RENDER = {
 		const wrap = h("div", {});
 		const draw = (data) => {
 			wrap.replaceChildren(
-				...data.providers.map((p) =>
-					h(
+				...data.providers.map((p) => {
+					// Edit and Remove work for every provider the user asks for, marked or not; the
+					// "added by Giverny" tag stays ours-only. For a provider Giverny did not add, the
+					// armed Remove says in its title that the entry and its models leave Vibe's config.
+					const removeBtn = armedBtn("Remove", async () => {
+						try {
+							draw(await api("DELETE", `/api/vibe-providers?name=${encodeURIComponent(p.name)}`));
+							if (S.settings.modelPicker?.curated) {
+								const drop = new Set(modelPickerIds(p.models));
+								const st = S.settings.modelPicker;
+								await saveSettings({ modelPicker: { ...st, included: (st.included || []).filter((id) => !drop.has(id)) } });
+							}
+							toast("Removed. Restart the agent so Vibe drops it.");
+						} catch (e) {
+							toast(e.message, "error");
+						}
+					});
+					if (!p.ours) removeBtn.title = "Not added by Giverny: this deletes the entry and its models from Vibe's config.";
+					const modelNames = p.models.map((m) => m.alias || m.name);
+					return h(
 						"div",
 						{ class: "set-card" },
 						h(
@@ -3782,25 +3823,16 @@ const SETTINGS_RENDER = {
 							{ class: "grow" },
 							h("div", { class: "set-label" }, p.name, p.ours ? h("span", { class: "tag" }, "added by Giverny") : null),
 							h("div", { class: "set-desc" }, `${p.apiBase} · key: ${p.apiKeyEnvVar ? (S.settings.providerKeys?.[p.apiKeyEnvVar] ? "set" : "not set") : "none"} · ${p.models.length} model${p.models.length === 1 ? "" : "s"}`),
-							h("div", { class: "set-path" }, p.models.map((m) => m.alias || m.name).join(", ")),
+							h("div", { class: "set-path" }, `${modelNames.slice(0, 30).join(", ")}${modelNames.length > 30 ? ` and ${modelNames.length - 30} more` : ""}`),
 						),
-						p.ours
-							? h(
-								"div",
-								{ class: "set-inline" },
-								h("button", { class: "btn", onclick: () => startEdit(p) }, "Edit"),
-								armedBtn("Remove", async () => {
-										try {
-											draw(await api("DELETE", `/api/vibe-providers?name=${encodeURIComponent(p.name)}`));
-											toast("Removed. Restart the agent so Vibe drops it.");
-										} catch (e) {
-											toast(e.message, "error");
-										}
-									}),
-							)
-							: null,
-					),
-				),
+						h(
+							"div",
+							{ class: "set-inline" },
+							h("button", { class: "btn", onclick: () => startEdit(p) }, "Edit"),
+							removeBtn,
+						),
+					);
+				}),
 				data.providers.length ? null : h("div", { class: "muted set-empty" }, "No providers in Vibe's config yet."),
 			);
 		};
@@ -3813,25 +3845,31 @@ const SETTINGS_RENDER = {
 		name.addEventListener("input", () => {
 			if (!envVar.value) envVar.value = `${name.value.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}_API_KEY`;
 		});
-		// Fetch + choose: pulls GET {baseUrl}/models into the list above; the checkboxes pick which of the
-		// fetched models the chat model picker lists (the same include list as Settings › Models).
-		const fetched = { ids: [], included: new Set() };
+		// Models to keep: the tick list is what gets saved with the provider. Editing shows the
+		// provider's current models (all ticked) right away; Fetch adds the models the provider
+		// offers in addition. The textarea holds the lines the aliases live in: a listed model is
+		// saved while ticked and its line is here, other lines are extra models.
+		let tickRows = []; // [{ name, alias, ticked }]
+		let editingRows = []; // the provider's models when Edit was clicked (for the picker include diff)
 		const pickRows = h("div", { class: "set-list", style: "max-height:220px;overflow:auto" });
-		const pickCount = h("span", { class: "muted" }, "0 selected");
+		const pickCount = h("span", { class: "muted" }, "0 to keep");
 		const pickSearch = h("input", { type: "search", class: "set-in", placeholder: "Search models…", spellcheck: "false" });
-		const drawPick = (q = "") => {
+		const matchingRows = (q) => {
 			const query = q.trim().toLowerCase();
-			const shown = fetched.ids.filter((id) => !query || id.toLowerCase().includes(query));
+			return tickRows.filter((r) => !query || r.name.toLowerCase().includes(query) || (r.alias || "").toLowerCase().includes(query));
+		};
+		const updatePickCount = () => (pickCount.textContent = `${tickRows.filter((r) => r.ticked).length} to keep`);
+		const drawPick = (q = "") => {
+			const shown = orderTickRows(matchingRows(q)); // ticked first, so the 300-row cap never hides them
 			const cap = 300;
 			pickRows.replaceChildren(
-				...shown.slice(0, cap).map((id) => {
-					const cb = h("input", { type: "checkbox", checked: fetched.included.has(id) });
+				...shown.slice(0, cap).map((r) => {
+					const cb = h("input", { type: "checkbox", checked: r.ticked });
 					cb.addEventListener("change", () => {
-						if (cb.checked) fetched.included.add(id);
-						else fetched.included.delete(id);
-						pickCount.textContent = `${fetched.included.size} selected`;
+						r.ticked = cb.checked;
+						updatePickCount();
 					});
-					return h("label", { class: "chk", title: id }, cb, h("span", { class: "mono" }, id));
+					return h("label", { class: "chk", title: r.name }, cb, h("span", { class: "mono" }, r.name), r.alias ? h("span", { class: "muted mono" }, `| ${r.alias}`) : null);
 				}),
 				shown.length > cap ? h("div", { class: "muted" }, `Showing ${cap} of ${shown.length} — refine the search.`) : null,
 				shown.length ? null : h("div", { class: "muted" }, "No models match."),
@@ -3841,14 +3879,23 @@ const SETTINGS_RENDER = {
 		const pickBox = h(
 			"div",
 			{ class: "hidden" },
-			h("div", { class: "set-label" }, "Included in the chat model picker"),
+			h("div", { class: "set-label" }, "Models to keep"),
+			h("div", { class: "set-desc" }, "Ticked models are saved with the provider. Extra models and aliases go in the Models field above."),
 			h(
 				"div",
 				{ class: "set-inline" },
 				pickSearch,
 				pickCount,
-				h("button", { class: "btn", onclick: () => (fetched.ids.forEach((id) => fetched.included.add(id)), drawPick(pickSearch.value), (pickCount.textContent = `${fetched.included.size} selected`)) }, "Select all"),
-				h("button", { class: "btn", onclick: () => (fetched.included.clear(), drawPick(pickSearch.value), (pickCount.textContent = "0 selected")) }, "Clear"),
+				h("button", { class: "btn", onclick: () => {
+					for (const r of matchingRows(pickSearch.value)) r.ticked = true;
+					drawPick(pickSearch.value);
+					updatePickCount();
+				} }, "Select all"),
+				h("button", { class: "btn", onclick: () => {
+					for (const r of matchingRows(pickSearch.value)) r.ticked = false;
+					drawPick(pickSearch.value);
+					updatePickCount();
+				} }, "Clear"),
 			),
 			pickRows,
 		);
@@ -3860,13 +3907,18 @@ const SETTINGS_RENDER = {
 					fetchBtn.disabled = true;
 					try {
 						const res = await api("POST", "/api/vibe-providers/fetch-models", { apiBase: base.value.trim(), apiKeyEnvVar: envVar.value.trim(), apiKey: key.value });
-						fetched.ids = res.models || [];
-						fetched.included = new Set(fetched.ids);
-						modelsText.value = fetched.ids.join("\n");
-						pickCount.textContent = `${fetched.included.size} selected`;
+						const ids = res.models || [];
+						// A fresh provider ticks all when there are 50 or fewer fetched models, none when
+						// there are more; while editing, the saved models stay ticked and new ones start unticked.
+						tickRows = mergeTickRows(tickRows, ids, !editing && ids.length <= 50);
+						// Every fetched model gets a line in the textarea, so a tick can save it.
+						const lineNames = new Set(modelsText.value.split(/\r?\n/).map((l) => l.split("|")[0].trim()).filter(Boolean));
+						const missing = ids.filter((id) => !lineNames.has(id));
+						if (missing.length) modelsText.value = `${modelsText.value.replace(/\s+$/, "")}${modelsText.value.trim() ? "\n" : ""}${missing.join("\n")}`;
 						pickBox.classList.remove("hidden");
-						drawPick();
-						toast(`Fetched ${fetched.ids.length} models. Tick which ones the chat picker lists.`);
+						drawPick(pickSearch.value);
+						updatePickCount();
+						toast(`Fetched ${ids.length} models. Tick the ones to keep with the provider.`);
 					} catch (e) {
 						toast(e.message, "error");
 					} finally {
@@ -3878,7 +3930,7 @@ const SETTINGS_RENDER = {
 		);
 		let editing = "";
 		const add = async () => {
-			const models = modelsText.value
+			const lines = modelsText.value
 				.split(/\r?\n/)
 				.map((l) => l.trim())
 				.filter(Boolean)
@@ -3886,61 +3938,59 @@ const SETTINGS_RENDER = {
 					const [m, alias] = l.split("|").map((x) => x.trim());
 					return { name: m, alias: alias || "" };
 				});
+			const models = modelsToSave(lines, tickRows);
+			if (!models.length) return toast("Tick at least one model.", "error"); // nothing to save: send nothing
 			const replacing = editing || undefined;
 			try {
 				const res = await api("POST", "/api/vibe-providers", { name: name.value.trim(), apiBase: base.value.trim(), apiKeyEnvVar: envVar.value.trim(), apiKey: key.value, models, replace: replacing });
 				draw(res);
-				// The ticked fetched models join the chat picker's include list. When only a subset was
-				// ticked and the curated picker was off, it is turned on, seeded with every model known so
-				// far so nothing currently visible disappears.
-				let pickerNote = "";
-				if (fetched.ids.length) {
-					const st = S.settings.modelPicker || { curated: false, included: [] };
-					const included = new Set(st.included || []);
-					const ticked = fetched.ids.filter((id) => fetched.included.has(id));
-					for (const id of ticked) included.add(id);
-					let curated = !!st.curated;
-					if (ticked.length < fetched.ids.length && !curated) {
-						curated = true;
-						for (const m of allModelOptions()) included.add(m.value);
-					}
-					await saveSettings({ modelPicker: { curated, included: [...included] } });
-					pickerNote = ` ${ticked.length} ticked for the chat picker${curated && !st.curated ? " (curated picker turned on)" : ""}.`;
+				// The curated picker, when it is already on: if this save changed the provider's set of
+				// model ids, all saved ids are included and the taken-out ones removed (ids are alias ||
+				// name); an unchanged set (only the key or URL edited) leaves included exactly as it is.
+				const st = S.settings.modelPicker || { curated: false, included: [] };
+				if (st.curated) {
+					const included = applyPickerDiff(st.included, diffPickerIds(editing ? editingRows : [], models));
+					await saveSettings({ modelPicker: { ...st, included } });
 				}
 				resetForm();
 				restartRow.classList.remove("hidden");
-				toast(`${replacing ? "Provider updated." : "Provider added."}${pickerNote} Use the "Restart agent & refresh models" button below to apply.`);
+				toast(`${replacing ? "Provider updated." : "Provider added."} Use the "Restart agent & refresh models" button below to apply.`);
 			} catch (e) {
 				toast(e.message, "error");
 			}
 		};
 		const resetForm = () => {
 			editing = "";
+			editingRows = [];
+			tickRows = [];
 			name.value = "";
 			base.value = "https://api.openai.com/v1";
 			envVar.value = "";
 			key.value = "";
 			key.placeholder = "API key (optional)";
 			modelsText.value = "";
-			fetched.ids = [];
-			fetched.included = new Set();
 			pickBox.classList.add("hidden");
 			submitBtn.textContent = "Add provider";
 			cancelBtn.classList.add("hidden");
 		};
 		const startEdit = (p) => {
 			editing = p.name;
+			editingRows = p.models.map((m) => ({ name: m.name, alias: m.alias || "" }));
+			tickRows = p.models.map((m) => ({ name: m.name, alias: m.alias || "", ticked: true })); // the current models, all ticked
 			name.value = p.name;
 			base.value = p.apiBase;
 			envVar.value = p.apiKeyEnvVar || "";
 			modelsText.value = p.models.map((m) => (m.alias ? `${m.name} | ${m.alias}` : m.name)).join("\n");
 			key.value = "";
 			key.placeholder = "Leave empty to keep the stored key";
-			fetched.ids = [];
-			fetched.included = new Set();
-			pickBox.classList.add("hidden");
+			pickBox.classList.remove("hidden"); // the tick list shows right away, no fetch needed
+			drawPick(pickSearch.value);
+			updatePickCount();
 			submitBtn.textContent = "Save changes";
 			cancelBtn.classList.remove("hidden");
+			// The form sits below the provider cards, which can be very long: bring it into view and focus the name field.
+			name.scrollIntoView({ behavior: "smooth", block: "nearest" });
+			name.focus({ preventScroll: true });
 		};
 		const submitBtn = h("button", { class: "btn primary", onclick: add }, "Add provider");
 		const cancelBtn = h("button", { class: "btn hidden", onclick: resetForm }, "Cancel");
@@ -3956,7 +4006,7 @@ const SETTINGS_RENDER = {
 			}, "Restart agent & refresh models"),
 		);
 		return [
-			...setHead("Providers", "OpenAI-compatible providers (OpenAI, aggregators like OpenRouter, local servers) written into Vibe's config, so their models appear in the model picker like any other. Fetch models pulls the list from the provider's /models endpoint. Vibe reads the API key from its environment; Giverny keeps it encrypted in ~/.giverny/settings.json and passes it to the agent process."),
+			...setHead("Providers", "OpenAI-compatible providers (OpenAI, aggregators like OpenRouter, local servers) written into Vibe's config, so their models appear in the model picker like any other. Fetch models pulls the list from the provider's /models endpoint; tick the models to keep with the provider. Vibe reads the API key from its environment; Giverny keeps it encrypted in ~/.giverny/settings.json and passes it to the agent process."),
 			locked,
 			wrap,
 			h("h4", { class: "set-sub" }, "Add provider"),
@@ -3964,7 +4014,7 @@ const SETTINGS_RENDER = {
 			setRow("Base URL", "The OpenAI-compatible endpoint.", base),
 			setRow("Key env var", "The environment variable Vibe reads the key from.", envVar),
 			setRow("API key", "Stored in the app's settings and passed to the agent process. Leave empty if the server needs none.", key),
-			setRow("Models", "One per line: model-id, optionally | alias. Or fetch the list from the provider.", modelsText),
+			setRow("Models", "One per line: model-id, optionally | alias. Lines here are kept as this provider's models; the ticked list below chooses which fetched models are saved.", modelsText),
 			h("div", { class: "set-actions" }, fetchBtn),
 			pickBox,
 			h("div", { class: "set-actions" }, submitBtn, cancelBtn),
@@ -3989,7 +4039,14 @@ const SETTINGS_RENDER = {
 			);
 		};
 		draw();
-		return [...setHead("Projects", "Hiding a project removes it and its sessions from the sidebar. Nothing is deleted: the sessions stay in Vibe, and Ctrl+K still finds them."), list];
+		const claudeDesc = `Chats the mistral-acp plugin for Claude Code starts in the background. Off: they stay out of the sidebar and the search. Nothing is deleted.${S.hiddenChats ? ` ${S.hiddenChats} hidden right now.` : ""}`;
+		return [
+			...setHead("Projects", "Hiding a project removes it and its sessions from the sidebar. Nothing is deleted: the sessions stay in Vibe, and Ctrl+K still finds them. The background chats the Claude Code plugin starts are hidden too, unless you show them below."),
+			setRow("Show chats started by Claude Code", claudeDesc, toggleCtl(!!S.settings.showClaudeCodeChats, (v) => {
+				saveSettings({ showClaudeCodeChats: v }).then((ok) => ok && refreshHistory().then(() => showSettings("projects")));
+			})),
+			list,
+		];
 	},
 	permissions() {
 		const rules = structuredClone(S.settings.permissionRules || []);

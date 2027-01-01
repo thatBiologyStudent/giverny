@@ -67,3 +67,14 @@ test("mergeModels: first source wins per id, price added", () => {
 	);
 	assert.equal(merged.find((m) => m.id === "a").reasoning[0], "high"); // the cache's levels survive
 });
+
+test("mergeModels: a later source fills in the provider the winning entry lacks", () => {
+	const merged = mergeModels([
+		[{ id: "m1", label: "One" }],
+		[{ id: "m1", label: "One again", provider: "openrouter" }, { id: "m2", label: "Two", provider: "big" }],
+	]);
+	const m1 = merged.find((m) => m.id === "m1");
+	assert.equal(m1.label, "One"); // first source still wins
+	assert.equal(m1.provider, "openrouter"); // ... but its provider is filled in from the later source
+	assert.equal(merged.find((m) => m.id === "m2").provider, "big");
+});

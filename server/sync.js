@@ -12,7 +12,7 @@ import { addProvider, listProviders, removeProvider } from "./vibe-providers.js"
 // machine-local and stays behind: the sync credentials themselves (sync), the Windows-only
 // computer-use block (computer), MCP server commands/paths/env (mcpServers) and the sync state.
 export const SYNC_SETTINGS_KEYS = [
-	"theme", "sendKey", "notifications", "sound", "expandThinking", "defaultSpace",
+	"theme", "sendKey", "notifications", "sound", "expandThinking", "defaultSpace", "showClaudeCodeChats",
 	"newSession", "newWorkSession", "permissionRules", "browser", "docTools", "memory",
 	"shellTimeout", "askWhenUnsure", "autoCompact", "autoContinue", "subagents",
 	"orchestrator", "modelPicker", "providerKeys", "prices",
@@ -102,7 +102,7 @@ export async function uploadRemote(cfg, payload, fetchImpl) {
 	if (!res.ok) throw new Error(`Nextcloud answered HTTP ${res.status} when uploading ${cfg.remotePath}.`);
 }
 
-/** The provider blocks Giverny added to Vibe's config, as they go into the payload. */
+/** The providers that are ours (marked in the config or remembered in providers.json), as they go into the payload. */
 export function collectProviders() {
 	return listProviders()
 		.filter((p) => p.ours)
@@ -110,10 +110,11 @@ export function collectProviders() {
 }
 
 /**
- * Applies the payload's providers to the local config.toml: Giverny's marked blocks are
- * mirrored to the payload (removed when gone there, added or replaced otherwise). The user's own
- * entries stay untouched and addProvider/removeProvider keep their .bak copies. Returns readable
- * per-provider errors instead of throwing, so one bad block does not sink the whole sync.
+ * Applies the payload's providers to the local config.toml: Giverny's own blocks (marked in the
+ * config or remembered in providers.json) are mirrored to the payload (removed when gone there,
+ * added or replaced otherwise). The user's own entries stay untouched and addProvider/removeProvider
+ * keep their .bak copies. Returns readable per-provider errors instead of throwing, so one bad
+ * block does not sink the whole sync.
  */
 export function applyProviders(providers) {
 	const errors = [];

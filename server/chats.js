@@ -99,9 +99,10 @@ export function findIn(chat, words) {
 }
 /**
  * Searches saved and open chats, newest first.
- * open: chats from chatFromLog, which replace the saved copy; only: limits the search to these ids.
+ * open: chats from chatFromLog, which replace the saved copy; only: limits the search to these ids;
+ * skip: ids to leave out entirely (the Claude Code plugin's background chats), applied before the limit.
  */
-export function searchChats(vibeHome, query, { open = [], only = null, perChat = 3, limit = 40 } = {}) {
+export function searchChats(vibeHome, query, { open = [], only = null, skip = null, perChat = 3, limit = 40 } = {}) {
 	const words = wordsOf(query);
 	if (!words.length || words.join("").length < 2) return [];
 	const root = path.join(vibeHome, "logs", "session", "unified");
@@ -113,6 +114,7 @@ export function searchChats(vibeHome, query, { open = [], only = null, perChat =
 	const out = [];
 	for (const id of ids) {
 		if (only && !only.has(id)) continue;
+		if (skip?.has(id)) continue;
 		let chat = live.get(id);
 		if (!chat)
 			try {

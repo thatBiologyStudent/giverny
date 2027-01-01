@@ -24,9 +24,15 @@ export function freshSessionModels(configOptions) {
 	return out;
 }
 
-/** Merges model lists, first source wins per id; optionally adds a price via priceFor(id, label). */
+/** Merges model lists, first source wins per id; optionally adds a price via priceFor(id, label).
+ * A later source still supplies the provider when the winning entry has none, so a model preset of a
+ * custom provider keeps its provider even when Vibe's own cache lists the same id first. */
 export function mergeModels(sources, priceFor) {
 	const out = new Map();
-	for (const list of sources) for (const m of list || []) if (m?.id && !out.has(m.id)) out.set(m.id, m);
+	for (const list of sources) for (const m of list || []) if (m?.id) {
+		const cur = out.get(m.id);
+		if (!cur) out.set(m.id, { ...m });
+		else if (!cur.provider && m.provider) cur.provider = m.provider;
+	}
 	return [...out.values()].map((m) => (priceFor ? { ...m, price: priceFor(m.id, m.label) } : m));
 }

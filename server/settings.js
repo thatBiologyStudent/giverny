@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
 	sound: false,
 	expandThinking: false,
 	defaultSpace: "code",
+	showClaudeCodeChats: false, // on: also list the background chats the Claude Code plugin "mistral-acp" starts (their ids are in ~/.claude/mistral-acp/sessions.txt); off: they stay out of the sidebar and the search
 	newSession: { agent: "giverny", model: "", thinking: "", mode: "" }, // applied to every new Code session ("" = agent default)
 	newWorkSession: { model: "", thinking: "" },
 	permissionRules: [], // { decision: "allow" | "deny", kind: "any" | "read" | "edit" | "execute" | "fetch" | "delete" | "other", pattern: "npm test*" }
